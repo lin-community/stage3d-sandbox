@@ -1,0 +1,287 @@
+//! Layer 1–3 tests for `stage3d-sandbox`:
+//! - Offline `mech_rig.glb` load, `SampleSkinMatrices`, `FromGltfScene`, `ApplySkinningInto`
+//! - `noise.FillFbm2D` 48x48 terrain normals & flattened 4.5m central pad
+//! - `Bvh3d` + `physics3d.World3d.Raycast` picking & `SweepSphere` throw
+//! - `Frustum3` culling effectiveness (`> 30%` assertion when camera turns away)
+//! - Deterministic `physicsHash64` at step 180 (including step-60 sphere throw)
+//! - `CMD_STREAM_V1` (`0x01`–`0x06`) binary roundtrip + adversarial truncation checks
+//! - `hud_subset.ttf` CJK + ASCII glyph rasterization (`> 0` alpha pixels) & contrast assertions
+
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import gltf
+import gui
+import render3d
+import stage3d_sandbox.core
+import std.testing
+import vecmath
+
+fun LumaOf(c: U32) -> F64 {
+	let r = ((c >> 24u32) & 0xFFu32) as F64
+	let g = ((c >> 16u32) & 0xFFu32) as F64
+	let b = ((c >> 8u32) & 0xFFu32) as F64
+	0.299 * r + 0.587 * g + 0.114 * b
+}
+
+@Test
+fun TestEmbeddedGlbSkinningAndFallback(t: ^testing.Test) {
+	let glb = MechGlbBytes()
+	t.Assert(glb.Len() > 1000 && glb.Len() <= 96 * 1024)
+
+	var rig = core.MechRigState.Load(glb)
+	t.Assert(rig.usingGltf)
+	let tris = rig.TriangleCount()
+	t.Assert(tris >= 420 && tris <= 680)
+
+	// Skin at t = 0.0 and t = 0.5 must deform vertices visibly
+	match rig.SampleAndSkin(0.0) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("SampleAndSkin(0.0) failed: " + e.ToString())
+			return
+		}
+	}
+	var p0: List[F32] = List[F32].WithCapacity(rig.deformedPositions.Len())
+	p0.AppendSlice(rig.deformedPositions.AsSlice())
+
+	match rig.SampleAndSkin(0.5) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("SampleAndSkin(0.5) failed: " + e.ToString())
+			return
+		}
+	}
+	var moved: I64 = 0
+	var i: I64 = 0
+	for i < p0.Len() {
+		if math.Abs((rig.deformedPositions[i] - p0[i]) as F64) > 1e-3 {
+			moved += 1
+		}
+		i += 1
+	}
+	t.Assert(moved > 50)
+
+	// Verify corrupt GLB falls back gracefully to pure-Lin procedural rig
+	var fb = core.MechRigState.Load([1u8, 2u8, 3u8])
+	t.Assert(!fb.usingGltf)
+	match fb.SampleAndSkin(0.5) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("fallback SampleAndSkin failed: " + e.ToString())
+		}
+	}
+}
+
+@Test
+fun TestProceduralTerrainNormalsAndFlatPad(t: ^testing.Test) {
+	let td = core.BuildProceduralTerrain(core.TERRAIN_GRID, core.TERRAIN_SPAN, core.PAD_RADIUS, core.TERRAIN_SEED)
+	t.Equal(td.mesh.VertexCount(), 48 * 48)
+	t.Equal(td.mesh.TriangleCount(), 4418)
+
+	// Center pad must be strictly flat at y = 0.0
+	let hCenter = core.SampleTerrainHeight(td.heights.AsSlice(), td.gridSize, td.span, 0.0, 0.0)
+	let hEdge = core.SampleTerrainHeight(td.heights.AsSlice(), td.gridSize, td.span, 3.0, -2.5)
+	t.Assert(math.Abs(hCenter) < 1e-4)
+	t.Assert(math.Abs(hEdge) < 1e-4)
+
+	// Unit-length upward-pointing normals everywhere
+	var i: I64 = 0
+	let vCount = td.mesh.VertexCount()
+	for i < vCount {
+		let b = i * 3
+		let nx = td.mesh.normals[b] as F64
+		let ny = td.mesh.normals[b + 1] as F64
+		let nz = td.mesh.normals[b + 2] as F64
+		let ln = math.Sqrt(nx * nx + ny * ny + nz * nz)
+		t.Assert(math.Abs(ln - 1.0) < 0.02)
+		t.Assert(ny > 0.0)
+		i += 1
+	}
+}
+
+@Test
+fun TestFrustumCullingOver30Percent(t: ^testing.Test) {
+	var sb = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("sandbox init failed: " + e.ToString())
+			return
+		}
+	}
+	// Look strongly away from the tower & mech beacon so >30% of scene nodes are culled
+	sb.camera.eye = vecmath.Vec3.New(-14.0, 4.0, -14.0)
+	sb.camera.target = vecmath.Vec3.New(-40.0, 2.0, -40.0)
+	sb.SyncVisualsAndStats()
+	t.Assert(sb.telemetry.totalNodes >= 15)
+	t.Assert(sb.telemetry.cullRatioPct > 30.0)
+	t.Assert(sb.telemetry.visibleTris < sb.telemetry.submittedTris)
+}
+
+@Test
+fun TestPhysicsStep180BitExactDeterminism(t: ^testing.Test) {
+	var sb1 = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("sb1 init failed: " + e.ToString())
+			return
+		}
+	}
+	var sb2 = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("sb2 init failed: " + e.ToString())
+			return
+		}
+	}
+	match sb1.StepN(180) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("sb1 StepN failed: " + e.ToString())
+			return
+		}
+	}
+	match sb2.StepN(180) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("sb2 StepN failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(sb1.phys.world.stepCount, 180u64)
+	t.Assert(sb1.phys.autoThrown)
+	// Initial 12 dynamic bodies + 1 deterministic sphere projectile thrown at step 60
+	t.Equal(sb1.phys.dynamics.Len(), 13)
+	let h1 = sb1.PhysicsHash64()
+	let h2 = sb2.PhysicsHash64()
+	t.Equal(h1, h2)
+	t.Assert(h1 != 0u64)
+}
+
+@Test
+fun TestBvhPickingAndCmdStreamV1Roundtrip(t: ^testing.Test) {
+	var sb = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("sb init failed: " + e.ToString())
+			return
+		}
+	}
+	// Click center viewport — must hit tower/terrain/mech
+	let hit = match sb.HandleViewportClick(core.SOFT_WIDTH as F64 * 0.52, core.SOFT_HEIGHT as F64 * 0.50, false) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("pick failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(hit.hit)
+
+	// CMD_STREAM_V1 encode & decode roundtrip
+	let raw = match sb.EncodeCurrentCmdStream() {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeCurrentCmdStream failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(raw.Len() > 100)
+	let cmds = match core.DecodeCmdStreamV1(raw) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("DecodeCmdStreamV1 failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(cmds.Len() >= 6)
+	var sawBegin = false
+	var sawPipe = false
+	var sawCam = false
+	var sawLights = false
+	var sawDraw = false
+	var sawEnd = false
+	var i: I64 = 0
+	for i < cmds.Len() {
+		match cmds[i] {
+			.BeginPass{ width; height; flags: _; clearRgba: _ } => {
+				t.Equal(width, core.SOFT_WIDTH as U16)
+				t.Equal(height, core.SOFT_HEIGHT as U16)
+				sawBegin = true
+			}
+			.BindPipeline{ mode; flags: _ } => {
+				t.Equal(mode, 2u8)
+				sawPipe = true
+			}
+			.SetCamera{} => {
+				sawCam = true
+			}
+			.SetLights{ pointCount; dirLight: _; points: _ } => {
+				t.Equal(pointCount, 2u32)
+				sawLights = true
+			}
+			.DrawMesh{} => {
+				sawDraw = true
+			}
+			.EndPass => {
+				sawEnd = true
+			}
+		}
+		i += 1
+	}
+	t.Assert(sawBegin && sawPipe && sawCam && sawLights && sawDraw && sawEnd)
+
+	// Adversarial truncated stream & invalid opcode must return Err
+	match core.DecodeCmdStreamV1(raw[0..3]) {
+		.Ok(_) => t.Fail("truncated stream must fail")
+		.Err(_) => {}
+	}
+	let badOp: Array[U8, 1] = [0xFFu8]
+	match core.DecodeCmdStreamV1(badOp.AsSlice()) {
+		.Ok(_) => t.Fail("unknown opcode must fail")
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestHudCjkFontAndVisualContrast(t: ^testing.Test) {
+	let ttf = HudFontBytes()
+	t.Assert(ttf.Len() > 1000 && ttf.Len() <= 180 * 1024)
+
+	var fs = core.HudFontState.New(ttf)
+	t.Assert(fs.IsLoaded())
+
+	let pxCjk = core.MeasureHudTextAlphaPixels(var fs, "3D沙盒控制台 着色模式 阴影贴图 刚体", 16.0)
+	let pxAsc = core.MeasureHudTextAlphaPixels(var fs, "FPS: 60.0 Tris: 4418", 16.0)
+	t.Assert(pxCjk > 100)
+	t.Assert(pxAsc > 50)
+
+	// Visual contrast checks (`21b` §2.3): MidnightDark primary/accent/text vs bg
+	let bgLuma = LumaOf(core.COLOR_BG_VOID)
+	let txtLuma = LumaOf(core.COLOR_TEXT_PRIMARY)
+	let cyanLuma = LumaOf(core.COLOR_PRIMARY_CYAN)
+	t.Assert(txtLuma - bgLuma > 180.0)
+	t.Assert(cyanLuma - bgLuma > 110.0)
+
+	// Render control panel into SoftwareSurface and verify non-empty drawn pixels
+	let ctx = gui.UiContext.New(core.HUD_PANEL_WIDTH as F64, core.SOFT_HEIGHT as F64)
+	let res = core.BuildControlPanelDrawList(
+		ctx,
+		gui.GuiInput.New(),
+		core.SOFT_HEIGHT as F64,
+		.PbrLite,
+		false,
+		true,
+		false,
+		true,
+		.SoftRaster,
+		core.SandboxTelemetry{}
+	)
+	var surf = gui.SoftwareSurface.NewFilled(
+		core.HUD_PANEL_WIDTH,
+		core.SOFT_HEIGHT,
+		gui.Color.FromU32(core.COLOR_BG_VOID)
+	)
+	RenderGuiDrawList(var surf, res.0, var fs)
+	t.Assert(fs.totalGlyphsDrawn > 15)
+	t.Assert(fs.totalAlphaPixels > 200)
+}

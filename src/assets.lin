@@ -1,0 +1,20 @@
+//! Compile-time embedded offline assets (`mech_rig.glb` and `hud_subset.ttf`).
+//! Zero network downloads; verified in unit tests via `gltf.LoadGlb` and `font.Font.Parse`.
+
+@Embed("assets/mech_rig.glb")
+pub const EMBED_MECH_GLB: Slice[U8]
+
+@Embed("assets/hud_subset.ttf")
+pub const EMBED_HUD_FONT: Slice[U8]
+
+pub fun MechGlbBytes() -> List[U8] {
+	var out: List[U8] = List[U8].WithCapacity(EMBED_MECH_GLB.Len())
+	out.AppendSlice(EMBED_MECH_GLB)
+	out
+}
+
+pub fun HudFontBytes() -> List[U8] {
+	var out: List[U8] = List[U8].WithCapacity(EMBED_HUD_FONT.Len())
+	out.AppendSlice(EMBED_HUD_FONT)
+	out
+}

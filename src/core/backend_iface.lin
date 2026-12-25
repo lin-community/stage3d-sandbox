@@ -1,0 +1,465 @@
+//! Render backend abstraction and `CMD_STREAM_V1` (`0x01`–`0x06`) compact little-endian
+//! binary command stream encoder & decoder (aligned with `docs/specs/16-webgpu-3d-lite.md`).
+//! Zero JSON hot path; strict bounds validation on decode.
+
+import core.math
+import render3d
+import vecmath
+
+pub const CMD_PASS_BEGIN: U8 = 0x01u8
+pub const CMD_BIND_PIPELINE: U8 = 0x02u8
+pub const CMD_SET_CAMERA: U8 = 0x03u8
+pub const CMD_SET_LIGHTS: U8 = 0x04u8
+pub const CMD_DRAW_MESH: U8 = 0x05u8
+pub const CMD_PASS_END: U8 = 0x06u8
+
+pub const CMD_FLAG_CLEAR_COLOR: U8 = 0x01u8
+pub const CMD_FLAG_CLEAR_DEPTH: U8 = 0x02u8
+pub const CMD_PIPE_CULL_BACK: U8 = 0x01u8
+pub const CMD_PIPE_BLEND_ALPHA: U8 = 0x02u8
+pub const CMD_PIPE_WIREFRAME: U8 = 0x04u8
+pub const CMD_MAX_POINT_LIGHTS: I64 = 16
+
+/// Decoded `CMD_STREAM_V1` command union for roundtrip tests and future WebGPU replay.
+pub enum CmdV1 {
+	BeginPass {
+		flags: U8
+		clearRgba: U32
+		width: U16
+		height: U16
+	}
+	BindPipeline {
+		mode: U8
+		flags: U8
+	}
+	SetCamera {
+		viewProjZO: vecmath.Mat4
+		camPos: vecmath.Vec3
+	}
+	SetLights {
+		dirLight: Array[F32, 8]
+		pointCount: U32
+		points: List[F32]
+	}
+	DrawMesh {
+		meshId: U32
+		texId: U32
+		model: vecmath.Mat4
+		tintRgba: U32
+	}
+	EndPass
+}
+
+/// Abstract 3D frame renderer descriptor implemented by `SoftRenderer3d`,
+/// `cmd/desktop` OpenGL 3.3 Core, and planned WebGPU consumer.
+pub struct BackendCapabilities {
+	pub kind: BackendKind
+	pub supportsHardwareDepth: Bool
+	pub supportsShadows: Bool
+	pub supportsWireframe: Bool
+	pub zeroToOneDepth: Bool
+}
+
+def BackendCapabilities {
+	pub fun SoftRaster() -> BackendCapabilities {
+		BackendCapabilities{
+			kind: .SoftRaster
+			supportsHardwareDepth: true
+			supportsShadows: true
+			supportsWireframe: true
+			zeroToOneDepth: true
+		}
+	}
+
+	pub fun OpenGl33() -> BackendCapabilities {
+		BackendCapabilities{
+			kind: .OpenGl33
+			supportsHardwareDepth: true
+			supportsShadows: true
+			supportsWireframe: true
+			zeroToOneDepth: false
+		}
+	}
+}
+
+// --- Little-endian binary helpers (pure safe Lin) ---
+
+fun PushU8(var out: List[U8], v: U8) {
+	out.Push(v)
+}
+
+fun PushU16LE(var out: List[U8], v: U16) {
+	let u = v as U32
+	out.Push((u & 0xFFu32) as U8)
+	out.Push(((u >> 8u32) & 0xFFu32) as U8)
+}
+
+fun PushU32LE(var out: List[U8], v: U32) {
+	out.Push((v & 0xFFu32) as U8)
+	out.Push(((v >> 8u32) & 0xFFu32) as U8)
+	out.Push(((v >> 16u32) & 0xFFu32) as U8)
+	out.Push(((v >> 24u32) & 0xFFu32) as U8)
+}
+
+/// Pure-Lin IEEE-754 binary32 encode (zero raw pointers).
+fun F32ToBits(val: F32) -> U32 {
+	if val != val {
+		return 0x7FC00000u32
+	}
+	var x = val as F64
+	var sign: U32 = 0u32
+	if x < 0.0 {
+		sign = 0x80000000u32
+		x = -x
+	}
+	if x == 0.0 {
+		return sign
+	}
+	if x > 3.4028234663852886e38 {
+		return sign | 0x7F800000u32
+	}
+	var exp: I64 = 127
+	var m = x
+	for m >= 2.0 && exp < 254 {
+		m = m * 0.5
+		exp += 1
+	}
+	for m < 1.0 && exp > 1 {
+		m = m * 2.0
+		exp -= 1
+	}
+	if m < 1.0 {
+		// Subnormal
+		let mant = math.Round(m * 8388608.0) as U32
+		return sign | (mant & 0x7FFFFFu32)
+	}
+	let mant = math.Round((m - 1.0) * 8388608.0) as U32
+	if mant >= 0x800000u32 {
+		return sign | ((exp as U32 + 1u32) << 23u32)
+	}
+	sign | ((exp as U32) << 23u32) | (mant & 0x7FFFFFu32)
+}
+
+/// Pure-Lin IEEE-754 binary32 decode (zero raw pointers).
+fun BitsToF32(bits: U32) -> F32 {
+	let sign = if (bits & 0x80000000u32) != 0u32 {
+		-1.0
+	} else {
+		1.0
+	}
+	let exp = ((bits >> 23u32) & 0xFFu32) as I64
+	let mant = (bits & 0x7FFFFFu32) as F64
+	if exp == 255 {
+		if mant != 0.0 {
+			return (0.0 / 0.0) as F32
+		}
+		return (sign * (1.0 / 0.0)) as F32
+	}
+	if exp == 0 {
+		if mant == 0.0 {
+			return (sign * 0.0) as F32
+		}
+		var sub = mant / 8388608.0
+		var i: I64 = 0
+		for i < 126 {
+			sub = sub * 0.5
+			i += 1
+		}
+		return (sign * sub) as F32
+	}
+	var frac = 1.0 + mant / 8388608.0
+	var e = exp - 127
+	for e > 0 {
+		frac = frac * 2.0
+		e -= 1
+	}
+	for e < 0 {
+		frac = frac * 0.5
+		e += 1
+	}
+	(sign * frac) as F32
+}
+
+fun PushF32LE(var out: List[U8], v: F32) {
+	PushU32LE(var out, F32ToBits(v))
+}
+
+fun ReadU8(src: Slice[U8], var pos: I64) -> U8 ! SandboxError {
+	if pos < 0 || pos >= src.Len() {
+		return .Err(SandboxError.New(.InvalidCommand, "cmd_stream: truncated u8"))
+	}
+	let v = src[pos]
+	pos += 1
+	.Ok(v)
+}
+
+fun ReadU16LE(src: Slice[U8], var pos: I64) -> U16 ! SandboxError {
+	if pos < 0 || pos + 2 > src.Len() {
+		return .Err(SandboxError.New(.InvalidCommand, "cmd_stream: truncated u16"))
+	}
+	let lo = src[pos] as U32
+	let hi = src[pos + 1] as U32
+	pos += 2
+	.Ok((lo | (hi << 8u32)) as U16)
+}
+
+fun ReadU32LE(src: Slice[U8], var pos: I64) -> U32 ! SandboxError {
+	if pos < 0 || pos + 4 > src.Len() {
+		return .Err(SandboxError.New(.InvalidCommand, "cmd_stream: truncated u32"))
+	}
+	let b0 = src[pos] as U32
+	let b1 = src[pos + 1] as U32
+	let b2 = src[pos + 2] as U32
+	let b3 = src[pos + 3] as U32
+	pos += 4
+	.Ok(b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32))
+}
+
+fun ReadF32LE(src: Slice[U8], var pos: I64) -> F32 ! SandboxError {
+	let bits = try ReadU32LE(src, var pos)
+	.Ok(BitsToF32(bits))
+}
+
+/// Stateful encoder writing `CMD_STREAM_V1` binary commands into `buf`.
+pub struct CmdStreamEncoder {
+	pub buf: List[U8]
+	pub cmdCount: I64
+}
+
+def CmdStreamEncoder {
+	pub fun New() -> CmdStreamEncoder {
+		CmdStreamEncoder{ buf: List[U8].WithCapacity(1024); cmdCount: 0 }
+	}
+
+	pub fun Clear(var self) {
+		self.buf.Clear()
+		self.cmdCount = 0
+	}
+
+	/// `0x01 BEGIN_PASS`: `flags: U8, clearRgba: U32, width: U16, height: U16` (9 bytes payload).
+	pub fun BeginPass(var self, flags: U8, clearRgba: U32, width: U16, height: U16) {
+		PushU8(var self.buf, CMD_PASS_BEGIN)
+		PushU8(var self.buf, flags)
+		PushU32LE(var self.buf, clearRgba)
+		PushU16LE(var self.buf, width)
+		PushU16LE(var self.buf, height)
+		self.cmdCount += 1
+	}
+
+	/// `0x02 BIND_PIPELINE`: `mode: U8, flags: U8` (2 bytes payload).
+	pub fun BindPipeline(var self, mode: ShadingMode, flags: U8) {
+		PushU8(var self.buf, CMD_BIND_PIPELINE)
+		PushU8(var self.buf, mode.ToTag())
+		PushU8(var self.buf, flags)
+		self.cmdCount += 1
+	}
+
+	/// `0x03 SET_CAMERA`: `viewProj: 16xF32 (PerspectiveZO), camPos: 3xF32, pad: F32` (80 bytes payload).
+	pub fun SetCamera(var self, viewProjZO: vecmath.Mat4, camPos: vecmath.Vec3) {
+		PushU8(var self.buf, CMD_SET_CAMERA)
+		var i: I64 = 0
+		for i < 16 {
+			PushF32LE(var self.buf, viewProjZO.m[i] as F32)
+			i += 1
+		}
+		PushF32LE(var self.buf, camPos.x as F32)
+		PushF32LE(var self.buf, camPos.y as F32)
+		PushF32LE(var self.buf, camPos.z as F32)
+		PushF32LE(var self.buf, 0.0f32)
+		self.cmdCount += 1
+	}
+
+	/// `0x04 SET_LIGHTS`: `dirLight: 8xF32, pointCount: U32, points: N*8xF32`.
+	pub fun SetLights(var self, dirLight: Array[F32, 8], points: Slice[F32]) -> Unit ! SandboxError {
+		if points.Len() % 8 != 0 {
+			return .Err(SandboxError.New(.InvalidCommand, "cmd_stream: point light array must be multiple of 8 floats"))
+		}
+		let pCount = points.Len() / 8
+		if pCount > CMD_MAX_POINT_LIGHTS {
+			return .Err(SandboxError.New(.LimitExceeded, "cmd_stream: too many point lights"))
+		}
+		PushU8(var self.buf, CMD_SET_LIGHTS)
+		var i: I64 = 0
+		for i < 8 {
+			PushF32LE(var self.buf, dirLight[i])
+			i += 1
+		}
+		PushU32LE(var self.buf, pCount as U32)
+		var j: I64 = 0
+		for j < points.Len() {
+			PushF32LE(var self.buf, points[j])
+			j += 1
+		}
+		self.cmdCount += 1
+		.Ok(.())
+	}
+
+	/// `0x05 DRAW_MESH`: `meshId: U32, texId: U32, model: 16xF32, tintRgba: U32` (76 bytes payload).
+	pub fun DrawMesh(var self, meshId: U32, texId: U32, model: vecmath.Mat4, tintRgba: U32) {
+		PushU8(var self.buf, CMD_DRAW_MESH)
+		PushU32LE(var self.buf, meshId)
+		PushU32LE(var self.buf, texId)
+		var i: I64 = 0
+		for i < 16 {
+			PushF32LE(var self.buf, model.m[i] as F32)
+			i += 1
+		}
+		PushU32LE(var self.buf, tintRgba)
+		self.cmdCount += 1
+	}
+
+	/// `0x06 END_PASS`: empty payload.
+	pub fun EndPass(var self) {
+		PushU8(var self.buf, CMD_PASS_END)
+		self.cmdCount += 1
+	}
+}
+
+/// Decodes a `CMD_STREAM_V1` byte buffer back into typed `CmdV1` commands with bounds checks.
+pub fun DecodeCmdStreamV1(bytes: Slice[U8]) -> List[CmdV1] ! SandboxError {
+	var out: List[CmdV1] = []
+	var pos: I64 = 0
+	for pos < bytes.Len() {
+		let op = try ReadU8(bytes, var pos)
+		if op == CMD_PASS_BEGIN {
+			let flags = try ReadU8(bytes, var pos)
+			let clearRgba = try ReadU32LE(bytes, var pos)
+			let w = try ReadU16LE(bytes, var pos)
+			let h = try ReadU16LE(bytes, var pos)
+			out.Push(.BeginPass{
+				flags: flags
+				clearRgba: clearRgba
+				width: w
+				height: h
+			})
+		} else if op == CMD_BIND_PIPELINE {
+			let mode = try ReadU8(bytes, var pos)
+			let flags = try ReadU8(bytes, var pos)
+			out.Push(.BindPipeline{ mode: mode; flags: flags })
+		} else if op == CMD_SET_CAMERA {
+			var m: Array[F64, 16] = Array.Zero()
+			var i: I64 = 0
+			for i < 16 {
+				let f = try ReadF32LE(bytes, var pos)
+				m[i] = f as F64
+				i += 1
+			}
+			let cx = try ReadF32LE(bytes, var pos)
+			let cy = try ReadF32LE(bytes, var pos)
+			let cz = try ReadF32LE(bytes, var pos)
+			_ = try ReadF32LE(bytes, var pos) // pad
+			out.Push(.SetCamera{
+				viewProjZO: vecmath.Mat4.FromArray(m)
+				camPos: vecmath.Vec3.New(cx as F64, cy as F64, cz as F64)
+			})
+		} else if op == CMD_SET_LIGHTS {
+			var dl: Array[F32, 8] = Array.Zero()
+			var i: I64 = 0
+			for i < 8 {
+				dl[i] = try ReadF32LE(bytes, var pos)
+				i += 1
+			}
+			let pCount = try ReadU32LE(bytes, var pos) as I64
+			if pCount < 0 || pCount > CMD_MAX_POINT_LIGHTS {
+				return .Err(SandboxError.New(.LimitExceeded, "cmd_stream: invalid point light count"))
+			}
+			let nFloats = pCount * 8
+			if nFloats * 4 > bytes.Len() - pos {
+				return .Err(SandboxError.New(.InvalidCommand, "cmd_stream: truncated point lights payload"))
+			}
+			var pts: List[F32] = List[F32].WithCapacity(nFloats)
+			var j: I64 = 0
+			for j < nFloats {
+				pts.Push(try ReadF32LE(bytes, var pos))
+				j += 1
+			}
+			out.Push(.SetLights{ dirLight: dl; pointCount: pCount as U32; points: pts })
+		} else if op == CMD_DRAW_MESH {
+			let meshId = try ReadU32LE(bytes, var pos)
+			let texId = try ReadU32LE(bytes, var pos)
+			var m: Array[F64, 16] = Array.Zero()
+			var i: I64 = 0
+			for i < 16 {
+				let f = try ReadF32LE(bytes, var pos)
+				m[i] = f as F64
+				i += 1
+			}
+			let tint = try ReadU32LE(bytes, var pos)
+			out.Push(.DrawMesh{
+				meshId: meshId
+				texId: texId
+				model: vecmath.Mat4.FromArray(m)
+				tintRgba: tint
+			})
+		} else if op == CMD_PASS_END {
+			out.Push(.EndPass)
+		} else {
+			return .Err(SandboxError.New(.InvalidCommand, "cmd_stream: unknown opcode " + (op as I64).ToString()))
+		}
+	}
+	.Ok(out)
+}
+
+/// Encodes a complete `render3d.RenderList` + `Scene3d` frame into `CMD_STREAM_V1` bytes.
+pub fun EncodeSceneFrameV1(
+	scene: render3d.Scene3d,
+	renderList: render3d.RenderList,
+	mode: ShadingMode,
+	wireframe: Bool,
+	width: I64,
+	height: I64,
+	var enc: CmdStreamEncoder
+) -> Unit ! SandboxError {
+	enc.Clear()
+	enc.BeginPass(CMD_FLAG_CLEAR_COLOR | CMD_FLAG_CLEAR_DEPTH, scene.clearColor, width as U16, height as U16)
+	var pipeFlags = CMD_PIPE_CULL_BACK
+	if wireframe {
+		pipeFlags = pipeFlags | CMD_PIPE_WIREFRAME
+	}
+	enc.BindPipeline(mode, pipeFlags)
+	enc.SetCamera(renderList.viewProjZO, renderList.cameraPos)
+
+	var dirLight: Array[F32, 8] = [0.0f32, -1.0f32, 0.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32, 1.0f32]
+	var pts: List[F32] = []
+	var li: I64 = 0
+	for li < scene.lights.Len() {
+		match scene.lights[li] {
+			.Directional{ direction; color; intensity; castShadow: _ } => {
+				dirLight = [
+					direction.x as F32, direction.y as F32, direction.z as F32, intensity,
+					color.x as F32, color.y as F32, color.z as F32, 1.0f32
+				]
+			}
+			.Point{ position; color; intensity; range } => {
+				if pts.Len() / 8 < CMD_MAX_POINT_LIGHTS {
+					pts.Push(position.x as F32)
+					pts.Push(position.y as F32)
+					pts.Push(position.z as F32)
+					pts.Push(range)
+					pts.Push(color.x as F32)
+					pts.Push(color.y as F32)
+					pts.Push(color.z as F32)
+					pts.Push(intensity)
+				}
+			}
+			.Hemisphere{} => {}
+		}
+		li += 1
+	}
+	try enc.SetLights(dirLight, pts.AsSlice())
+
+	var ci: I64 = 0
+	for ci < renderList.opaque.Len() {
+		let c = renderList.opaque[ci]
+		enc.DrawMesh(c.meshIndex as U32, 0u32, c.modelMatrix, 0xFFFFFFFFu32)
+		ci += 1
+	}
+	ci = 0
+	for ci < renderList.transparent.Len() {
+		let c = renderList.transparent[ci]
+		enc.DrawMesh(c.meshIndex as U32, 0u32, c.modelMatrix, 0xFFFFFFFFu32)
+		ci += 1
+	}
+	enc.EndPass()
+	.Ok(.())
+}

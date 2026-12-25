@@ -1,0 +1,271 @@
+//! Deterministic pure-Lin fallback mech beacon mesh and procedural 64x64 `Lin Cyan Editorial` texture.
+//! Used when an external/embedded GLB fails validation or during standalone unit tests.
+
+import core.math
+import render3d
+import vecmath
+
+/// Builds a crisp 64x64 `RGBA8888` armor plate texture aligned with `MidnightDark` / `Lin Cyan Editorial`.
+pub fun BuildCyanEditorialTexture64() -> render3d.Texture3d {
+	let size: I64 = 64
+	var px: List[U32] = List[U32].WithCapacity(size * size)
+	var y: I64 = 0
+	for y < size {
+		var x: I64 = 0
+		for x < size {
+			var c = COLOR_SURFACE_SOLID
+			if y / 4 % 2 == 0 {
+				c = 0x162138FFu32
+			}
+			if x % 16 == 0 || y % 16 == 0 {
+				c = COLOR_BORDER_GRID
+			}
+			if y >= 22 && y <= 30 {
+				c = COLOR_PRIMARY_CYAN
+				if y >= 24 && y <= 28 {
+					c = COLOR_ACCENT_GLOW
+				}
+			}
+			if y >= 44 && y <= 47 {
+				c = 0x0EA5E9FFu32
+			}
+			if y >= 56 {
+				if (x + y) / 6 % 2 == 0 {
+					c = COLOR_WARN
+				} else {
+					c = COLOR_BORDER_GRID
+				}
+			}
+			if y >= 6 && y <= 11 && x >= 12 && x <= 52 {
+				c = COLOR_ACCENT_GLOW
+				if y >= 8 && y <= 9 && x >= 18 && x <= 46 {
+					c = 0xE0F2FEFFu32
+				}
+			}
+			px.Push(c)
+			x += 1
+		}
+		y += 1
+	}
+	render3d.Texture3d{
+		width: size
+		height: size
+		pixels: px
+		repeatWrap: true
+		linearFilter: true
+	}
+}
+
+/// Appends a translated axis-aligned box into the flat vertex arrays with joint weight `(jointIdx, 1.0)`.
+fun AppendWeightedBox(
+	cx: F32,
+	cy: F32,
+	cz: F32,
+	sx: F32,
+	sy: F32,
+	sz: F32,
+	jointIdx: U16,
+	var pos: List[F32],
+	var nrm: List[F32],
+	var uvs: List[F32],
+	var jnts: List[U16],
+	var wgts: List[F32],
+	var idxs: List[U32]
+) {
+	let hx = sx * 0.5f32
+	let hy = sy * 0.5f32
+	let hz = sz * 0.5f32
+	let cube = render3d.Mesh3d.Box(sx as F64, sy as F64, sz as F64)
+	let baseV = (pos.Len() / 3) as U32
+	let vCount = cube.VertexCount()
+	var i: I64 = 0
+	for i < vCount {
+		let b3 = i * 3
+		let b2 = i * 2
+		pos.Push(cube.positions[b3] + cx)
+		pos.Push(cube.positions[b3 + 1] + cy)
+		pos.Push(cube.positions[b3 + 2] + cz)
+		nrm.Push(cube.normals[b3])
+		nrm.Push(cube.normals[b3 + 1])
+		nrm.Push(cube.normals[b3 + 2])
+		uvs.Push(cube.uvs[b2])
+		uvs.Push(cube.uvs[b2 + 1])
+		jnts.Push(jointIdx)
+		jnts.Push(0u16)
+		jnts.Push(0u16)
+		jnts.Push(0u16)
+		wgts.Push(1.0f32)
+		wgts.Push(0.0f32)
+		wgts.Push(0.0f32)
+		wgts.Push(0.0f32)
+		i += 1
+	}
+	var ii: I64 = 0
+	for ii < cube.indices.Len() {
+		idxs.Push(baseV + cube.indices[ii])
+		ii += 1
+	}
+}
+
+/// Pure-Lin deterministic fallback rigged mech mesh (3 joints: 0=base, 1=torso, 2=head).
+pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
+	var pos: List[F32] = []
+	var nrm: List[F32] = []
+	var uvs: List[F32] = []
+	var jnts: List[U16] = []
+	var wgts: List[F32] = []
+	var idxs: List[U32] = []
+	// Base pedestal (joint 0)
+	AppendWeightedBox(
+		0.0f32,
+		0.22f32,
+		0.0f32,
+		1.9f32,
+		0.44f32,
+		1.9f32,
+		0u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	AppendWeightedBox(
+		0.0f32,
+		0.64f32,
+		0.0f32,
+		1.0f32,
+		0.45f32,
+		1.0f32,
+		0u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	// Torso + shoulder pods (joint 1)
+	AppendWeightedBox(
+		0.0f32,
+		1.48f32,
+		0.0f32,
+		1.05f32,
+		0.88f32,
+		0.80f32,
+		1u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	AppendWeightedBox(
+		-0.76f32,
+		1.54f32,
+		0.05f32,
+		0.40f32,
+		0.46f32,
+		0.56f32,
+		1u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	AppendWeightedBox(
+		0.76f32,
+		1.54f32,
+		0.05f32,
+		0.40f32,
+		0.46f32,
+		0.56f32,
+		1u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	// Head sensor + visor (joint 2)
+	AppendWeightedBox(
+		0.0f32,
+		2.34f32,
+		0.0f32,
+		0.78f32,
+		0.56f32,
+		0.68f32,
+		2u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	AppendWeightedBox(
+		0.0f32,
+		2.36f32,
+		0.36f32,
+		0.58f32,
+		0.14f32,
+		0.16f32,
+		2u16,
+		var pos,
+		var nrm,
+		var uvs,
+		var jnts,
+		var wgts,
+		var idxs
+	)
+	let limits = render3d.Render3dLimits.Default()
+	match render3d.Mesh3d.Create("mech_fallback", pos, nrm, uvs, idxs, limits) {
+		.Ok(m) => {
+			var mm = m
+			mm.joints = jnts
+			mm.weights = wgts
+			return mm
+		}
+		.Err(_) => render3d.Mesh3d.Box(1.2, 2.6, 1.2)
+	}
+}
+
+/// Evaluates deterministic fallback 3-joint skinning matrices (column-major 4x4) for `tSec`.
+pub fun SampleFallbackSkinMatrices(tSec: F64, var outMats: List[F32]) {
+	let phase = tSec * 3.141592653589793
+	let yaw = math.Sin(phase) * 0.42
+	let pitch = math.Sin(phase * 2.0) * 0.18
+	let m0 = vecmath.Mat4.Identity()
+	let pivot1 = vecmath.Vec3.New(0.0, 0.95, 0.0)
+	let r1 = vecmath.Mat4.FromTRS(
+		vecmath.Vec3.Zero(),
+		vecmath.Quat.FromAxisAngle(vecmath.Vec3.UnitY(), yaw),
+		vecmath.Vec3.One()
+	)
+	let m1 = vecmath.Mat4.Translate(pivot1).Mul(r1).Mul(vecmath.Mat4.Translate(pivot1.Neg()))
+	let pivot2 = vecmath.Vec3.New(0.0, 2.05, 0.0)
+	let r2 = vecmath.Mat4.FromTRS(
+		vecmath.Vec3.Zero(),
+		vecmath.Quat.FromAxisAngle(vecmath.Vec3.UnitX(), pitch),
+		vecmath.Vec3.One()
+	)
+	let m2 = m1.Mul(vecmath.Mat4.Translate(pivot2)).Mul(r2).Mul(vecmath.Mat4.Translate(pivot2.Neg()))
+
+	outMats.Clear()
+	let mats: Array[vecmath.Mat4, 3] = [m0, m1, m2]
+	var mi: I64 = 0
+	for mi < 3 {
+		let mm = mats[mi]
+		var k: I64 = 0
+		for k < 16 {
+			outMats.Push(mm.m[k] as F32)
+			k += 1
+		}
+		mi += 1
+	}
+}

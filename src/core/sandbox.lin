@@ -1,0 +1,331 @@
+//! Unified Sans-IO `Stage3dSandbox` controller uniting terrain, rigged mech GLB,
+//! `physics3d` rigid-body tower, `OrbitControls`, `Bvh3d` picking, `CMD_STREAM_V1`,
+//! and `gui@0.2.1` control panel telemetry. Zero FFI / IO / raw pointers inside `src/core`.
+
+import core.math
+import input
+import render3d
+import vecmath
+
+pub struct Stage3dSandbox {
+	pub width: I64
+	pub height: I64
+	pub mode: ShadingMode
+	pub wireframe: Bool
+	pub enableShadows: Bool
+	pub showBvhBounds: Bool
+	pub playAnim: Bool
+	pub backend: BackendKind
+	pub terrain: TerrainData
+	pub rig: MechRigState
+	pub phys: PhysicsSandbox
+	pub scene: render3d.Scene3d
+	pub handles: SceneHandles
+	pub camera: render3d.Camera3d
+	pub controls: render3d.OrbitControls
+	pub bvh: ?render3d.Bvh3d
+	pub selectedNode: render3d.NodeId
+	pub lastPick: PickOutcome
+	pub telemetry: SandboxTelemetry
+	pub cmdEncoder: CmdStreamEncoder
+	pub simTimeSec: F64
+}
+
+def Stage3dSandbox {
+	/// Constructs a fully initialized sandbox from embedded offline GLB bytes (or fallback).
+	pub fun New(glbBytes: List[U8], width: I64, height: I64) -> Stage3dSandbox ! SandboxError {
+		let terrain = BuildProceduralTerrain(TERRAIN_GRID, TERRAIN_SPAN, PAD_RADIUS, TERRAIN_SEED)
+		var rig = MechRigState.Load(glbBytes)
+		try rig.SampleAndSkin(0.0)
+		let phys = try PhysicsSandbox.New()
+		let built = try BuildSandboxScene(terrain, rig, phys, .PbrLite)
+		var scene = built.0
+		let handles = built.1
+
+		// Write initial skinned pose into mech node mesh
+		if handles.mechMeshIdx >= 0 && handles.mechMeshIdx as I64 < scene.meshes.Len() {
+			var mm = scene.meshes[handles.mechMeshIdx as I64]
+			rig.WriteIntoMesh(var mm)
+			scene.meshes.Set(handles.mechMeshIdx as I64, mm)
+		}
+
+		let aspect = width as F64 / math.Max(height as F64, 1.0)
+		let camPair = MakeOrbitCamera(vecmath.Vec3.New(0.0, 1.2, 0.0), 35.0, 24.0, 14.0, aspect)
+		let bvhRes: ?render3d.Bvh3d = match render3d.Bvh3d.BuildFromScene(scene) {
+			.Ok(b) => .Some(b)
+			.Err(_) => .None
+		}
+
+		var sb = Stage3dSandbox{
+			width: width
+			height: height
+			mode: .PbrLite
+			wireframe: false
+			enableShadows: true
+			showBvhBounds: false
+			playAnim: true
+			backend: .SoftRaster
+			terrain: terrain
+			rig: rig
+			phys: phys
+			scene: scene
+			handles: handles
+			camera: camPair.0
+			controls: camPair.1
+			bvh: bvhRes
+			selectedNode: render3d.NodeId.Invalid()
+			lastPick: PickOutcome.Miss()
+			telemetry: SandboxTelemetry{}
+			cmdEncoder: CmdStreamEncoder.New()
+			simTimeSec: 0.0
+		}
+		sb.SyncVisualsAndStats()
+		.Ok(sb)
+	}
+
+	/// Advances simulation by one fixed step (`dtSec`), updates skinning and physics sync.
+	pub fun Step(var self, dtSec: F64) -> Unit ! SandboxError {
+		try self.phys.Step(dtSec)
+		self.simTimeSec += dtSec
+		if self.playAnim {
+			try self.rig.SampleAndSkin(self.simTimeSec)
+			if self.handles.mechMeshIdx >= 0 && self.handles.mechMeshIdx as I64 < self.scene.meshes.Len() {
+				var mm = self.scene.meshes[self.handles.mechMeshIdx as I64]
+				self.rig.WriteIntoMesh(var mm)
+				self.scene.meshes.Set(self.handles.mechMeshIdx as I64, mm)
+			}
+		}
+		self.controls.Update(dtSec, var self.camera)
+		self.SyncVisualsAndStats()
+		.Ok(.())
+	}
+
+	/// Advances `n` fixed `1/60s` steps deterministically.
+	pub fun StepN(var self, n: I64) -> Unit ! SandboxError {
+		var i: I64 = 0
+		for i < n {
+			try self.Step(FIXED_DT_SEC)
+			i += 1
+		}
+		.Ok(.())
+	}
+
+	/// Resets rigid-body stack to initial 12-body collapse tower pose.
+	pub fun ResetTower(var self) -> Unit ! SandboxError {
+		try self.phys.Reset()
+		let built = try BuildSandboxScene(self.terrain, self.rig, self.phys, self.mode)
+		self.scene = built.0
+		self.handles = built.1
+		if self.handles.mechMeshIdx >= 0 && self.handles.mechMeshIdx as I64 < self.scene.meshes.Len() {
+			var mm = self.scene.meshes[self.handles.mechMeshIdx as I64]
+			self.rig.WriteIntoMesh(var mm)
+			self.scene.meshes.Set(self.handles.mechMeshIdx as I64, mm)
+		}
+		self.selectedNode = render3d.NodeId.Invalid()
+		self.lastPick = PickOutcome.Miss()
+		self.SyncVisualsAndStats()
+		.Ok(.())
+	}
+
+	/// Switches shading mode (`Unlit`, `BlinnPhong`, or `PbrLite`).
+	pub fun SetShadingMode(var self, mode: ShadingMode) {
+		self.mode = mode
+		ApplyShadingMode(var self.scene, self.handles, self.phys, mode)
+	}
+
+	/// Positions orbit camera explicitly (used for golden views and reset camera button).
+	pub fun SetOrbitPose(var self, yawDeg: F64, pitchDeg: F64, dist: F64) {
+		let aspect = self.width as F64 / math.Max(self.height as F64, 1.0)
+		let camPair = MakeOrbitCamera(vecmath.Vec3.New(0.0, 1.2, 0.0), yawDeg, pitchDeg, dist, aspect)
+		self.camera = camPair.0
+		self.controls = camPair.1
+		self.SyncVisualsAndStats()
+	}
+
+	/// Handles viewport left-click: `throwMode` launches a sphere via `SweepSphere`,
+	/// otherwise performs combined `Bvh3d` + `physics3d.World3d.Raycast` picking.
+	pub fun HandleViewportClick(var self, px: F64, py: F64, throwMode: Bool) -> PickOutcome ! SandboxError {
+		let ray = ScreenPointToRay(self.camera, px, py, self.width as F64, self.height as F64)
+		if throwMode {
+			_ = try self.phys.ThrowSphereAlongRay(ray, THROW_SPEED)
+			self.SyncVisualsAndStats()
+			return .Ok(self.lastPick)
+		}
+		// 1. Physics raycast for rigid bodies
+		let pHit = self.phys.world.Raycast(ray, 100.0)
+		// 2. Render BVH raycast for scene meshes
+		match render3d.Bvh3d.BuildFromScene(self.scene) {
+			.Ok(b) => {
+				self.bvh = .Some(b)
+			}
+			.Err(_) => {}
+		}
+		var bHit = render3d.PickHit3d{
+			hit: false
+			nodeId: render3d.NodeId.Invalid()
+			meshIndex: -1 as I32
+			triangleIndex: -1 as I32
+			distance: 100.0
+			point: vecmath.Vec3.Zero()
+			normal: vecmath.Vec3.UnitY()
+			baryU: 0.0
+			baryV: 0.0
+		}
+		match self.bvh {
+			.Some(b) => {
+				bHit = b.Raycast(ray, 100.0)
+			}
+			.None => {}
+		}
+		if pHit.hit && (!bHit.hit || pHit.distance <= bHit.distance + 0.05) {
+			var matName = "static"
+			var sleeping = true
+			var di: I64 = 0
+			for di < self.phys.dynamics.Len() {
+				if self.phys.dynamics[di].bodyId.Equals(pHit.bodyId) {
+					matName = self.phys.dynamics[di].label
+					if di < self.handles.dynNodes.Len() {
+						self.selectedNode = self.handles.dynNodes[di]
+					}
+					match self.phys.world.GetBody(pHit.bodyId) {
+						.Some(b) => {
+							sleeping = b.sleeping
+						}
+						.None => {}
+					}
+					break
+				}
+				di += 1
+			}
+			self.lastPick = PickOutcome{
+				hit: true
+				bodyId: pHit.bodyId
+				renderNode: self.selectedNode
+				distance: pHit.distance
+				point: pHit.point
+				normal: pHit.normal
+				materialName: matName
+				sleeping: sleeping
+			}
+		} else if bHit.hit {
+			self.selectedNode = bHit.nodeId
+			let nName = if bHit.nodeId.IsValid() && bHit.nodeId.index as I64 < self.scene.nodes.Len() {
+				self.scene.nodes[bHit.nodeId.index as I64].name
+			} else {
+				"mesh"
+			}
+			self.lastPick = PickOutcome{
+				hit: true
+				bodyId: physics3d.BodyId3d.Invalid()
+				renderNode: bHit.nodeId
+				distance: bHit.distance
+				point: bHit.point
+				normal: bHit.normal
+				materialName: nName
+				sleeping: true
+			}
+		} else {
+			self.selectedNode = render3d.NodeId.Invalid()
+			self.lastPick = PickOutcome.Miss()
+		}
+		self.telemetry.lastPickHit = self.lastPick.hit
+		self.telemetry.lastPickBodyId = self.lastPick.bodyId.index
+		self.telemetry.lastPickMaterial = self.lastPick.materialName
+		.Ok(self.lastPick)
+	}
+
+	/// Applies HUD panel actions emitted by `BuildControlPanelDrawList`.
+	pub fun ApplyHudActions(var self, acts: HudActions) -> Unit ! SandboxError {
+		match acts.setMode {
+			.Some(m) => self.SetShadingMode(m)
+			.None => {}
+		}
+		if acts.toggleWireframe {
+			self.wireframe = !self.wireframe
+		}
+		if acts.toggleShadows {
+			self.enableShadows = !self.enableShadows
+		}
+		if acts.toggleBvh {
+			self.showBvhBounds = !self.showBvhBounds
+		}
+		if acts.toggleAnim {
+			self.playAnim = !self.playAnim
+		}
+		if acts.resetTower {
+			try self.ResetTower()
+		}
+		if acts.throwSphere {
+			let start = vecmath.Vec3.New(1.15, 2.05, 3.85)
+			let target = vecmath.Vec3.New(1.15, 1.25, -0.10)
+			let ray = vecmath.Ray3.New(start, target.Sub(start).Normalize())
+			_ = try self.phys.ThrowSphereAlongRay(ray, THROW_SPEED)
+			self.SyncVisualsAndStats()
+		}
+		if acts.resetCamera {
+			self.SetOrbitPose(35.0, 24.0, 14.0)
+		}
+		.Ok(.())
+	}
+
+	/// Processes normalized `input.InputState` actions (hotkeys/orbit) without OS dependencies.
+	pub fun ApplyInputState(var self, state: ^input.InputState) -> Unit ! SandboxError {
+		if state.Pressed("reset") {
+			try self.ResetTower()
+		}
+		if state.Pressed("throw") {
+			let ray = vecmath.Ray3.New(self.camera.eye, self.camera.target.Sub(self.camera.eye).Normalize())
+			_ = try self.phys.ThrowSphereAlongRay(ray, THROW_SPEED)
+			self.SyncVisualsAndStats()
+		}
+		if state.Pressed("wireframe") {
+			self.wireframe = !self.wireframe
+		}
+		if state.Pressed("shadows") {
+			self.enableShadows = !self.enableShadows
+		}
+		.Ok(.())
+	}
+
+	/// Encodes the current frame's `RenderList` into `CMD_STREAM_V1` bytes (`0x01`–`0x06`).
+	pub fun EncodeCurrentCmdStream(var self) -> Slice[U8] ! SandboxError {
+		var rl = render3d.RenderList.New()
+		self.scene.CollectRenderList(self.camera, true, var rl)
+		try EncodeSceneFrameV1(self.scene, rl, self.mode, self.wireframe, self.width, self.height, var self.cmdEncoder)
+		.Ok(self.cmdEncoder.buf.AsSlice())
+	}
+
+	/// Computes projected wireframe/highlight overlay edges for the active view.
+	pub fun CollectOverlayEdges(self) -> List[ScreenEdge2d] {
+		BuildOverlayEdges(
+			self.scene,
+			self.camera,
+			self.handles,
+			self.wireframe,
+			self.showBvhBounds,
+			self.selectedNode,
+			self.width,
+			self.height
+		)
+	}
+
+	/// Updates `Scene3d` node transforms from `physics3d` and refreshes culling/hash telemetry.
+	pub fun SyncVisualsAndStats(var self) {
+		SyncPhysicsToScene(var self.scene, var self.handles, self.phys, self.mode)
+		let stats = ComputeFrustumStats(self.scene, self.camera)
+		let sleep = self.phys.BodySleepStats()
+		self.telemetry.submittedTris = stats.0
+		self.telemetry.visibleTris = stats.1
+		self.telemetry.culledNodes = stats.2
+		self.telemetry.totalNodes = stats.3
+		self.telemetry.cullRatioPct = stats.4
+		self.telemetry.activeBodies = sleep.0
+		self.telemetry.sleepingBodies = sleep.1
+		self.telemetry.stepCount = self.phys.world.stepCount
+		self.telemetry.physicsHash64 = self.phys.PhysicsHash64()
+	}
+
+	pub fun PhysicsHash64(self) -> U64 {
+		self.phys.PhysicsHash64()
+	}
+}

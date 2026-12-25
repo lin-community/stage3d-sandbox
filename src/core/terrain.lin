@@ -1,0 +1,208 @@
+//! Deterministic procedural 48x48 terrain mesh generated via `noise.FillFbm2D`,
+//! with a flattened 4.5m central arena pad for stable rigid-body stacking.
+
+import core.math
+import noise
+import render3d
+import vecmath
+
+pub struct TerrainData {
+	pub mesh: render3d.Mesh3d
+	pub texture: render3d.Texture3d
+	pub heights: List[F64]
+	pub gridSize: I64
+	pub span: F64
+}
+
+fun SmoothStep(edge0: F64, edge1: F64, x: F64) -> F64 {
+	let t = math.Clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+	t * t * (3.0 - 2.0 * t)
+}
+
+fun LerpU8(a: I64, b: I64, t: F64) -> I64 {
+	math.ClampI64((a as F64 + (b - a) as F64 * math.Clamp(t, 0.0, 1.0)) as I64, 0, 255)
+}
+
+fun PackRgb(r: I64, g: I64, b: I64) -> U32 {
+	(((r & 255) as U32) << 24u32) | (((g & 255) as U32) << 16u32) | (((b & 255) as U32) << 8u32) | 0xFFu32
+}
+
+/// Evaluates terrain height `(x, z)` from a pre-sampled `heights` field (`grid * grid`).
+pub fun SampleTerrainHeight(heights: Slice[F64], grid: I64, span: F64, x: F64, z: F64) -> F64 {
+	if grid <= 1 || heights.Len() < grid * grid {
+		return 0.0
+	}
+	let half = span * 0.5
+	let u = math.Clamp((x + half) / span, 0.0, 1.0) * (grid - 1) as F64
+	let v = math.Clamp((z + half) / span, 0.0, 1.0) * (grid - 1) as F64
+	let x0 = math.ClampI64(math.Floor(u) as I64, 0, grid - 1)
+	let z0 = math.ClampI64(math.Floor(v) as I64, 0, grid - 1)
+	let x1 = math.ClampI64(x0 + 1, 0, grid - 1)
+	let z1 = math.ClampI64(z0 + 1, 0, grid - 1)
+	let tx = u - x0 as F64
+	let tz = v - z0 as F64
+	let h00 = heights[z0 * grid + x0]
+	let h10 = heights[z0 * grid + x1]
+	let h01 = heights[z1 * grid + x0]
+	let h11 = heights[z1 * grid + x1]
+	let hx0 = h00 + (h10 - h00) * tx
+	let hx1 = h01 + (h11 - h01) * tx
+	hx0 + (hx1 - hx0) * tz
+}
+
+/// Generates a deterministic 48x48 procedural terrain mesh (`4,418` triangles) with
+/// central pad flattened at `y = 0.0` within radius `PAD_RADIUS` (`4.5m`).
+pub fun BuildProceduralTerrain(grid: I64, span: F64, padRadius: F64, seed: U64) -> TerrainData {
+	let nVerts = grid * grid
+	var rawNoise: List[F64] = List[F64].WithCapacity(nVerts)
+	var i: I64 = 0
+	for i < nVerts {
+		rawNoise.Push(0.0)
+		i += 1
+	}
+	let opt = noise.Noise2dOptions{
+		seed: seed
+		freq: 0.14
+		octaves: 4
+		lacunarity: 2.05
+		gain: 0.5
+	}
+	noise.FillFbm2D(var rawNoise, grid, grid, -8.0, -8.0, opt)
+
+	var heights: List[F64] = List[F64].WithCapacity(nVerts)
+	let half = span * 0.5
+	let step = span / (grid - 1) as F64
+
+	var gz: I64 = 0
+	for gz < grid {
+		let wz = -half + gz as F64 * step
+		var gx: I64 = 0
+		for gx < grid {
+			let wx = -half + gx as F64 * step
+			let dist = math.Sqrt(wx * wx + wz * wz)
+			// Flatten strictly inside `padRadius`, smoothly blend up to hills outside
+			let blend = SmoothStep(padRadius, padRadius + 4.8, dist)
+			let rim = SmoothStep(padRadius + 3.5, half, dist)
+			let nVal = rawNoise[gz * grid + gx]
+			let h = (nVal * 2.1 + rim * 2.4 - 0.15) * blend
+			heights.Push(h)
+			gx += 1
+		}
+		gz += 1
+	}
+
+	var positions: List[F32] = List[F32].WithCapacity(nVerts * 3)
+	var normals: List[F32] = List[F32].WithCapacity(nVerts * 3)
+	var uvs: List[F32] = List[F32].WithCapacity(nVerts * 2)
+	let texPxCount = grid * grid
+	var texPixels: List[U32] = List[U32].WithCapacity(texPxCount)
+
+	gz = 0
+	for gz < grid {
+		let wz = -half + gz as F64 * step
+		let vz = gz as F64 / (grid - 1) as F64
+		var gx: I64 = 0
+		for gx < grid {
+			let wx = -half + gx as F64 * step
+			let ux = gx as F64 / (grid - 1) as F64
+			let hy = heights[gz * grid + gx]
+			positions.Push(wx as F32)
+			positions.Push(hy as F32)
+			positions.Push(wz as F32)
+			uvs.Push(ux as F32)
+			uvs.Push(vz as F32)
+
+			// Central finite-difference smooth normals
+			let xL = math.ClampI64(gx - 1, 0, grid - 1)
+			let xR = math.ClampI64(gx + 1, 0, grid - 1)
+			let zD = math.ClampI64(gz - 1, 0, grid - 1)
+			let zU = math.ClampI64(gz + 1, 0, grid - 1)
+			let dHx = (heights[gz * grid + xR] - heights[gz * grid + xL]) / ((xR - xL) as F64 * step)
+			let dHz = (heights[zU * grid + gx] - heights[zD * grid + gx]) / ((zU - zD) as F64 * step)
+			let n = vecmath.Vec3.New(-dHx, 1.0, -dHz).Normalize()
+			normals.Push(n.x as F32)
+			normals.Push(n.y as F32)
+			normals.Push(n.z as F32)
+
+			// Procedural height-banded MidnightDark / Lin Cyan Editorial terrain texture
+			let dist = math.Sqrt(wx * wx + wz * wz)
+			var r: I64 = 20
+			var g: I64 = 32
+			var b: I64 = 52
+			if dist <= padRadius + 0.15 {
+				// Crisp flat arena pad with subtle grid & cyan boundary ring
+				let onGrid = gx % 4 == 0 || gz % 4 == 0
+				if dist >= padRadius - 0.55 {
+					r = 56
+					g = 189
+					b = 248
+				} else if onGrid {
+					r = 30
+					g = 48
+					b = 76
+				} else {
+					r = 19
+					g = 29
+					b = 49
+				}
+			} else {
+				let ht = math.Clamp((hy + 1.0) / 4.2, 0.0, 1.0)
+				r = LerpU8(16, 48, ht)
+				g = LerpU8(28, 86, ht)
+				b = LerpU8(48, 128, ht)
+				if ht > 0.72 {
+					let snow = SmoothStep(0.72, 1.0, ht)
+					r = LerpU8(r, 148, snow)
+					g = LerpU8(g, 198, snow)
+					b = LerpU8(b, 224, snow)
+				}
+			}
+			texPixels.Push(PackRgb(r, g, b))
+			gx += 1
+		}
+		gz += 1
+	}
+
+	// Build CCW upward-facing triangles: (grid-1)*(grid-1)*2
+	let nQuads = (grid - 1) * (grid - 1)
+	var indices: List[U32] = List[U32].WithCapacity(nQuads * 6)
+	gz = 0
+	for gz < grid - 1 {
+		var gx: I64 = 0
+		for gx < grid - 1 {
+			let i00 = (gz * grid + gx) as U32
+			let i10 = (gz * grid + gx + 1) as U32
+			let i01 = ((gz + 1) * grid + gx) as U32
+			let i11 = ((gz + 1) * grid + gx + 1) as U32
+			// Looking down -Y: i00 -> i01 -> i10 is CCW (+Y normal)
+			indices.Push(i00)
+			indices.Push(i01)
+			indices.Push(i10)
+			indices.Push(i10)
+			indices.Push(i01)
+			indices.Push(i11)
+			gx += 1
+		}
+		gz += 1
+	}
+
+	let limits = render3d.Render3dLimits.Default()
+	let mesh = match render3d.Mesh3d.Create("terrain_48x48", positions, normals, uvs, indices, limits) {
+		.Ok(m) => m
+		.Err(_) => render3d.Mesh3d.Plane(span, span, 1, 1)
+	}
+	let tex = render3d.Texture3d{
+		width: grid
+		height: grid
+		pixels: texPixels
+		repeatWrap: false
+		linearFilter: true
+	}
+	TerrainData{
+		mesh: mesh
+		texture: tex
+		heights: heights
+		gridSize: grid
+		span: span
+	}
+}

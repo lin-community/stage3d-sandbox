@@ -1,0 +1,221 @@
+//! OrbitControls setup, screen-to-world `Ray3` unprojection, combined `Bvh3d` + `physics3d`
+//! raycast picking, and wireframe projection helpers.
+
+import core.math
+import physics3d
+import render3d
+import vecmath
+
+pub struct PickOutcome {
+	pub hit: Bool
+	pub bodyId: physics3d.BodyId3d
+	pub renderNode: render3d.NodeId
+	pub distance: F64
+	pub point: vecmath.Vec3
+	pub normal: vecmath.Vec3
+	pub materialName: String
+	pub sleeping: Bool
+}
+
+def PickOutcome {
+	pub fun Miss() -> PickOutcome {
+		PickOutcome{
+			hit: false
+			bodyId: physics3d.BodyId3d.Invalid()
+			renderNode: render3d.NodeId.Invalid()
+			distance: 0.0
+			point: vecmath.Vec3.Zero()
+			normal: vecmath.Vec3.UnitY()
+			materialName: "none"
+			sleeping: false
+		}
+	}
+}
+
+/// Constructs a `Camera3d` configured for a spherical hero/orbit pose `(yawDeg, pitchDeg, dist)`.
+pub fun MakeOrbitCamera(
+	target: vecmath.Vec3,
+	yawDeg: F64,
+	pitchDeg: F64,
+	dist: F64,
+	aspect: F64
+) -> struct(render3d.Camera3d, render3d.OrbitControls) {
+	let degToRad = 3.141592653589793 / 180.0
+	var ctrl = render3d.OrbitControls.New(target, dist)
+	ctrl.azimuth = yawDeg * degToRad
+	ctrl.polar = math.Clamp((90.0 - pitchDeg) * degToRad, ctrl.minPolar, ctrl.maxPolar)
+	var cam = render3d.Camera3d{
+		eye: vecmath.Vec3.New(0.0, 5.0, dist)
+		target: target
+		up: vecmath.Vec3.UnitY()
+		projection: .Perspective{
+			fovYRad: 0.7853981633974483
+			aspect: aspect
+			zNear: 0.25
+			zFar: 120.0
+		}
+	}
+	ctrl.Update(0.0, var cam)
+	.(cam, ctrl)
+}
+
+/// Unprojects viewport pixel `(px, py)` (origin top-left) into a right-handed world `Ray3`.
+pub fun ScreenPointToRay(cam: render3d.Camera3d, px: F64, py: F64, vpW: F64, vpH: F64) -> vecmath.Ray3 {
+	if vpW <= 1.0 || vpH <= 1.0 {
+		return vecmath.Ray3.New(cam.eye, cam.target.Sub(cam.eye).Normalize())
+	}
+	let ndcX = px / vpW * 2.0 - 1.0
+	let ndcY = 1.0 - py / vpH * 2.0
+	let vp = cam.ViewProjMatrixZO()
+	let invVp = match vp.Inverse() {
+		.Some(m) => m
+		.None => return vecmath.Ray3.New(cam.eye, cam.target.Sub(cam.eye).Normalize())
+	}
+	let nearH = invVp.MulVec4(vecmath.Vec4.New(ndcX, ndcY, 0.0, 1.0))
+	let farH = invVp.MulVec4(vecmath.Vec4.New(ndcX, ndcY, 1.0, 1.0))
+	let nearW = if math.Abs(nearH.w) > 1e-8 {
+		vecmath.Vec3.New(nearH.x / nearH.w, nearH.y / nearH.w, nearH.z / nearH.w)
+	} else {
+		cam.eye
+	}
+	let farW = if math.Abs(farH.w) > 1e-8 {
+		vecmath.Vec3.New(farH.x / farH.w, farH.y / farH.w, farH.z / farH.w)
+	} else {
+		cam.target
+	}
+	let dir = farW.Sub(nearW).Normalize()
+	vecmath.Ray3.New(nearW, dir)
+}
+
+/// Projects a world point using `viewProjZO` into screen pixels `(x, y)` or `.None` if behind near plane.
+pub fun ProjectPointToScreen(viewProjZO: vecmath.Mat4, p: vecmath.Vec3, vpW: F64, vpH: F64) -> ?struct(I64, I64) {
+	let c = viewProjZO.MulVec4(vecmath.Vec4.New(p.x, p.y, p.z, 1.0))
+	if c.w <= 1e-4 {
+		return .None
+	}
+	let invW = 1.0 / c.w
+	let ndcX = c.x * invW
+	let ndcY = c.y * invW
+	let ndcZ = c.z * invW
+	if ndcZ < 0.0 || ndcZ > 1.0 {
+		return .None
+	}
+	let sx = ((ndcX * 0.5 + 0.5) * vpW) as I64
+	let sy = ((0.5 - ndcY * 0.5) * vpH) as I64
+	.Some(.(sx, sy))
+}
+
+/// Appends the 12 projected wireframe edges of an `Aabb3` into `out`.
+pub fun AppendAabbWireEdges(
+	viewProjZO: vecmath.Mat4,
+	box3: vecmath.Aabb3,
+	vpW: F64,
+	vpH: F64,
+	color: U32,
+	var out: List[ScreenEdge2d]
+) {
+	let mn = box3.min
+	let mx = box3.max
+	let corners: Array[vecmath.Vec3, 8] = [
+		vecmath.Vec3.New(mn.x, mn.y, mn.z),
+		vecmath.Vec3.New(mx.x, mn.y, mn.z),
+		vecmath.Vec3.New(mx.x, mx.y, mn.z),
+		vecmath.Vec3.New(mn.x, mx.y, mn.z),
+		vecmath.Vec3.New(mn.x, mn.y, mx.z),
+		vecmath.Vec3.New(mx.x, mn.y, mx.z),
+		vecmath.Vec3.New(mx.x, mx.y, mx.z),
+		vecmath.Vec3.New(mn.x, mx.y, mx.z)
+	]
+	let pairs: Array[I64, 24] = [
+		0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7
+	]
+	var i: I64 = 0
+	for i < 24 {
+		let a = corners[pairs[i]]
+		let b = corners[pairs[i + 1]]
+		match ProjectPointToScreen(viewProjZO, a, vpW, vpH) {
+			.Some(p0) => match ProjectPointToScreen(viewProjZO, b, vpW, vpH) {
+				.Some(p1) => out.Push(ScreenEdge2d{
+					x0: p0.0
+					y0: p0.1
+					x1: p1.0
+					y1: p1.1
+					color: color
+				})
+				.None => {}
+			}
+			.None => {}
+		}
+		i += 2
+	}
+}
+
+/// Appends projected wireframe edges of a mesh transformed by `model` (subsampled if dense).
+pub fun AppendMeshWireEdges(
+	viewProjZO: vecmath.Mat4,
+	model: vecmath.Mat4,
+	mesh: render3d.Mesh3d,
+	vpW: F64,
+	vpH: F64,
+	color: U32,
+	maxTris: I64,
+	var out: List[ScreenEdge2d]
+) {
+	let triCount = mesh.TriangleCount()
+	let stride = if maxTris > 0 && triCount > maxTris {
+		(triCount + maxTris - 1) / maxTris
+	} else {
+		1
+	}
+	var ti: I64 = 0
+	for ti < triCount {
+		let i0 = mesh.indices[ti * 3] as I64 * 3
+		let i1 = mesh.indices[ti * 3 + 1] as I64 * 3
+		let i2 = mesh.indices[ti * 3 + 2] as I64 * 3
+		let p0 = model.TransformPoint3(vecmath.Vec3.New(mesh.positions[i0] as F64, mesh.positions[i0 + 1] as F64, mesh.positions[i0 + 2] as F64))
+		let p1 = model.TransformPoint3(vecmath.Vec3.New(mesh.positions[i1] as F64, mesh.positions[i1 + 1] as F64, mesh.positions[i1 + 2] as F64))
+		let p2 = model.TransformPoint3(vecmath.Vec3.New(mesh.positions[i2] as F64, mesh.positions[i2 + 1] as F64, mesh.positions[i2 + 2] as F64))
+		let s0 = ProjectPointToScreen(viewProjZO, p0, vpW, vpH)
+		let s1 = ProjectPointToScreen(viewProjZO, p1, vpW, vpH)
+		let s2 = ProjectPointToScreen(viewProjZO, p2, vpW, vpH)
+		match s0 {
+			.Some(a) => {
+				match s1 {
+					.Some(b) => out.Push(ScreenEdge2d{
+						x0: a.0
+						y0: a.1
+						x1: b.0
+						y1: b.1
+						color: color
+					})
+					.None => {}
+				}
+				match s2 {
+					.Some(c) => out.Push(ScreenEdge2d{
+						x0: a.0
+						y0: a.1
+						x1: c.0
+						y1: c.1
+						color: color
+					})
+					.None => {}
+				}
+			}
+			.None => {}
+		}
+		match s1 {
+			.Some(b) => match s2 {
+				.Some(c) => out.Push(ScreenEdge2d{
+					x0: b.0
+					y0: b.1
+					x1: c.0
+					y1: c.1
+					color: color
+				})
+				.None => {}
+			}
+			.None => {}
+		}
+		ti += stride
+	}
+}

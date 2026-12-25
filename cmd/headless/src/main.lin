@@ -1,0 +1,288 @@
+//! Headless CLI for `stage3d-sandbox`:
+//! - Generates/verifies 4 golden PNGs: `hero_pbrlite_shadow`, `orbit_blinnphong`,
+//!   `unlit_wireframe`, and `physics_step_180`
+//! - Writes deterministic `physics_step_180.hash` for cross-target WASM parity
+//! - Optional `--mode timing --frames 120` frame-timing sweep (run serially when idle)
+
+import draw2d
+import image
+import render3d
+import stage3d_sandbox
+import stage3d_sandbox.core
+import std.fs
+import std.os
+import std.time
+
+fun JoinPath(dir: String, name: String) -> String {
+	if dir.Len() == 0 {
+		return name
+	}
+	let last = dir.ByteAt(dir.Len() - 1)
+	if last == b'/' || last == b'\\' {
+		dir + name
+	} else {
+		dir + "/" + name
+	}
+}
+
+fun HasFlag(args: List[String], flag: String) -> Bool {
+	var i: I64 = 0
+	for i < args.Len() {
+		if args[i] == flag {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+fun ArgValue(args: List[String], flag: String, fallback: String) -> String {
+	var i: I64 = 0
+	for i + 1 < args.Len() {
+		if args[i] == flag {
+			return args[i + 1]
+		}
+		i += 1
+	}
+	fallback
+}
+
+fun U64ToHex(v: U64) -> String {
+	let hex = "0123456789abcdef"
+	var out = "0x"
+	var shift: I64 = 60
+	for shift >= 0 {
+		let nib = ((v >> (shift as U64)) & 0xFu64) as I64
+		out = out + String.FromBytes(hex.Bytes()[nib..nib + 1])
+		shift -= 4
+	}
+	out
+}
+
+fun PixelsToImage(pixels: Slice[U32], w: I64, h: I64) -> image.Image {
+	var raw: List[U8] = List[U8].WithCapacity(w * h * 4)
+	var i: I64 = 0
+	let n = w * h
+	for i < n {
+		let c = pixels[i]
+		raw.Push(draw2d.RgbaToR(c))
+		raw.Push(draw2d.RgbaToG(c))
+		raw.Push(draw2d.RgbaToB(c))
+		raw.Push(draw2d.RgbaToA(c))
+		i += 1
+	}
+	match image.Image.FromPixels(w, h, raw) {
+		.Ok(img) => img
+		.Err(_) => image.Image.New(1, 1)
+	}
+}
+
+fun SavePng(pixels: Slice[U32], w: I64, h: I64, outPath: String) -> Bool {
+	let img = PixelsToImage(pixels, w, h)
+	let encoded = match image.EncodePng(img) {
+		.Ok(bytes) => bytes
+		.Err(msg) => {
+			Println("PNG encode failed for " + outPath + ": " + msg)
+			return false
+		}
+	}
+	match fs.WriteBytes(outPath, encoded.AsSlice()) {
+		.Ok(_) => true
+		.Err(e) => {
+			Println("Write failed for " + outPath + ": " + e.ToString())
+			false
+		}
+	}
+}
+
+fun VerifyPng(pixels: Slice[U32], w: I64, h: I64, goldenPath: String) -> Bool {
+	let rawBytes = match fs.ReadBytes(goldenPath) {
+		.Ok(b) => b
+		.Err(e) => {
+			Println("FAIL golden read " + goldenPath + ": " + e.ToString())
+			return false
+		}
+	}
+	var bytesList: List[U8] = List[U8].WithCapacity(rawBytes.Len())
+	bytesList.AppendSlice(rawBytes.AsSlice())
+	let golden = match image.DecodePng(bytesList) {
+		.Ok(img) => img
+		.Err(msg) => {
+			Println("FAIL golden decode " + goldenPath + ": " + msg)
+			return false
+		}
+	}
+	if golden.width != w || golden.height != h {
+		let gotDims = golden.width.ToString() + "x" + golden.height.ToString()
+		let expDims = w.ToString() + "x" + h.ToString()
+		Println("FAIL golden size mismatch " + goldenPath + ": got " + gotDims + ", expected " + expDims)
+		return false
+	}
+	let actual = PixelsToImage(pixels, w, h)
+	var diffPx: I64 = 0
+	var maxDelta: I64 = 0
+	var i: I64 = 0
+	let n = w * h
+	for i < n {
+		let b = i * 4
+		var pxMax: I64 = 0
+		var c: I64 = 0
+		for c < 4 {
+			let d = actual.pixels[b + c] as I64 - golden.pixels[b + c] as I64
+			let ad = if d < 0 { -d } else { d }
+			if ad > pxMax {
+				pxMax = ad
+			}
+			c += 1
+		}
+		if pxMax > 0 {
+			diffPx += 1
+			if pxMax > maxDelta {
+				maxDelta = pxMax
+			}
+		}
+		i += 1
+	}
+	if diffPx > 0 {
+		let msg = "FAIL golden mismatch " + goldenPath + ": diffPx=" + diffPx.ToString() + " maxDelta=" +
+			maxDelta.ToString()
+		Println(msg)
+		return false
+	}
+	Println("PASS golden: " + goldenPath + " (exact)")
+	true
+}
+
+fun RenderCase(
+	var sb: core.Stage3dSandbox,
+	var renderer: render3d.SoftRenderer3d,
+	var pixels: List[U32],
+	w: I64,
+	h: I64,
+	outPath: String,
+	verifyOnly: Bool
+) -> Bool {
+	renderer.config.enableShadows = sb.enableShadows
+	match stage3d_sandbox.RenderSoftSceneInto(var renderer, var sb.scene, sb.camera, var pixels, w, h) {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("render failed: " + e.ToString())
+			return false
+		}
+	}
+	let edges = sb.CollectOverlayEdges()
+	stage3d_sandbox.DrawWireAndCrosshairOverlay(var pixels, w, h, edges.AsSlice(), w / 2, h / 2, false)
+	if verifyOnly {
+		VerifyPng(pixels.AsSlice(), w, h, outPath)
+	} else {
+		SavePng(pixels.AsSlice(), w, h, outPath)
+	}
+}
+
+pub fun Main() -> I64 {
+	let args = os.Args()
+	let mode = ArgValue(args, "--mode", "golden")
+	let verifyOnly = HasFlag(args, "--verify-golden") || mode == "verify-golden"
+	let outDir = ArgValue(args, "--out", "out/3d")
+	let goldenDir = ArgValue(args, "--golden-dir", "tests/golden")
+
+	if !verifyOnly {
+		_ = fs.EnsureDir(outDir)
+		_ = fs.EnsureDir(goldenDir)
+	}
+
+	let w = core.SOFT_WIDTH
+	let h = core.SOFT_HEIGHT
+	var sb = match core.Stage3dSandbox.New(stage3d_sandbox.MechGlbBytes(), w, h) {
+		.Ok(s) => s
+		.Err(e) => {
+			Println("sandbox init failed: " + e.ToString())
+			return 1
+		}
+	}
+	var renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: w
+		height: h
+		enableShadows: true
+		shadowMapSize: 512
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			Println("renderer init failed: " + e.ToString())
+			return 1
+		}
+	}
+	var pixels: List[U32] = List[U32].WithCapacity(w * h)
+	var pi: I64 = 0
+	for pi < w * h {
+		pixels.Push(core.COLOR_BG_VOID)
+		pi += 1
+	}
+
+	if mode == "timing" {
+		let frames: I64 = 120
+		let t0 = time.NowNanos()
+		var fi: I64 = 0
+		for fi < frames {
+			_ = sb.Step(core.FIXED_DT_SEC)
+			_ = stage3d_sandbox.RenderSoftSceneInto(var renderer, var sb.scene, sb.camera, var pixels, w, h)
+			fi += 1
+		}
+		let elapsedMs = (time.NowNanos() - t0) / 1_000_000
+		Println("timing: " + frames.ToString() + " frames in " + elapsedMs.ToString() + " ms")
+		return 0
+	}
+
+	// 1. hero_pbrlite_shadow (step=0, PbrLite, shadow ON, yaw=35, pitch=24, dist=14)
+	sb.SetShadingMode(.PbrLite)
+	sb.wireframe = false
+	sb.enableShadows = true
+	sb.SetOrbitPose(35.0, 24.0, 14.0)
+	if !RenderCase(
+			var sb,
+			var renderer,
+			var pixels,
+			w,
+			h,
+			JoinPath(goldenDir, "hero_pbrlite_shadow.png"),
+			verifyOnly
+		) {
+		return 1
+	}
+
+	// 2. unlit_wireframe (step=0, Unlit, wireframe ON)
+	sb.SetShadingMode(.Unlit)
+	sb.wireframe = true
+	sb.enableShadows = false
+	sb.SetOrbitPose(35.0, 24.0, 14.0)
+	if !RenderCase(var sb, var renderer, var pixels, w, h, JoinPath(goldenDir, "unlit_wireframe.png"), verifyOnly) {
+		return 1
+	}
+
+	// 3. orbit_blinnphong (step=45, BlinnPhong, shadow OFF, yaw=-55, pitch=38, dist=16)
+	_ = sb.StepN(45)
+	sb.SetShadingMode(.BlinnPhong)
+	sb.wireframe = false
+	sb.enableShadows = false
+	sb.SetOrbitPose(-55.0, 38.0, 16.0)
+	if !RenderCase(var sb, var renderer, var pixels, w, h, JoinPath(goldenDir, "orbit_blinnphong.png"), verifyOnly) {
+		return 1
+	}
+
+	// 4. physics_step_180 (step=180 including deterministic step-60 sphere throw)
+	_ = sb.StepN(135)
+	sb.SetShadingMode(.PbrLite)
+	sb.wireframe = false
+	sb.enableShadows = true
+	sb.SetOrbitPose(35.0, 24.0, 14.0)
+	if !RenderCase(var sb, var renderer, var pixels, w, h, JoinPath(goldenDir, "physics_step_180.png"), verifyOnly) {
+		return 1
+	}
+
+	let hashHex = U64ToHex(sb.PhysicsHash64())
+	if !verifyOnly {
+		_ = fs.WriteBytes(JoinPath(outDir, "physics_step_180.hash"), hashHex.Bytes())
+	}
+	Println("physicsHash64 @ step 180 = " + hashHex)
+	0
+}

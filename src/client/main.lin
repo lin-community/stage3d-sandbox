@@ -1,0 +1,264 @@
+//! `wasm32-none` browser client for `stage3d-sandbox`.
+//! Exports linear-memory RGBA8888 framebuffer (`SoftRenderer3d`), orbit/click/mode controls,
+//! step-180 deterministic `physicsHash64` hi/lo halves, and `CMD_STREAM_V1` pointer/length.
+@file:Unsafe
+
+import core.math
+import draw2d
+import render3d
+import stage3d_sandbox
+import stage3d_sandbox.core
+import std.alloc
+
+internal struct WasmClient {
+	internal sb: core.Stage3dSandbox
+	internal renderer: render3d.SoftRenderer3d
+	internal pixels: List[U32]
+	internal rgbaOut: *U8
+	internal w: I64
+	internal h: I64
+	internal cmdPtr: *U8
+	internal cmdLen: I64
+	internal cmdCap: I64
+}
+
+// SAFETY: `wasm32-none` executes single-threaded; exported host entrypoints access `active` sequentially.
+unsafe var active: ?^WasmClient = .None
+
+@Export("Width")
+pub fun Width() -> I32 {
+	core.SOFT_WIDTH as I32
+}
+
+@Export("Height")
+pub fun Height() -> I32 {
+	core.SOFT_HEIGHT as I32
+}
+
+@Export("Init")
+pub fun Init() -> I32 {
+	if active == .None {
+		let w = core.SOFT_WIDTH
+		let h = core.SOFT_HEIGHT
+		let sb = match core.Stage3dSandbox.New(stage3d_sandbox.MechGlbBytes(), w, h) {
+			.Ok(s) => s
+			.Err(_) => return 0
+		}
+		let cfg = render3d.SoftRenderConfig{
+			width: w
+			height: h
+			enableShadows: true
+			shadowMapSize: 256
+			shadowBias: 0.0025f32
+			shadowPcf3x3: false
+			enableBackfaceCull: true
+			enableFog: true
+			enableBilinear: true
+			maxTrianglesPerFrame: 250_000
+		}
+		let renderer = match render3d.SoftRenderer3d.New(cfg) {
+			.Ok(r) => r
+			.Err(_) => return 0
+		}
+		var pixels: List[U32] = List[U32].WithCapacity(w * h)
+		var i: I64 = 0
+		for i < w * h {
+			pixels.Push(core.COLOR_BG_VOID)
+			i += 1
+		}
+		let cmdCap: I64 = 65536
+		active = .Some(box WasmClient{
+			sb: sb
+			renderer: renderer
+			pixels: pixels
+			rgbaOut: alloc.Alloc[U8](w * h * 4)
+			w: w
+			h: h
+			cmdPtr: alloc.Alloc[U8](cmdCap)
+			cmdLen: 0
+			cmdCap: cmdCap
+		})
+	}
+	1
+}
+
+@Export("RgbaPtr")
+pub fun RgbaPtr() -> I32 {
+	if let .Some(c) = active {
+		return c.rgbaOut as I32
+	}
+	0
+}
+
+@Export("CmdStreamPtr")
+pub fun CmdStreamPtr() -> I32 {
+	if let .Some(c) = active {
+		return c.cmdPtr as I32
+	}
+	0
+}
+
+@Export("CmdStreamLen")
+pub fun CmdStreamLen() -> I32 {
+	if let .Some(c) = active {
+		return c.cmdLen as I32
+	}
+	0
+}
+
+@Export("Step")
+pub fun Step(count: I32) {
+	if let .Some(c) = active {
+		if count > 0 {
+			_ = c.sb.StepN(count as I64)
+		}
+	}
+}
+
+@Export("StepCount")
+pub fun StepCount() -> I32 {
+	if let .Some(c) = active {
+		return c.sb.phys.world.stepCount as I32
+	}
+	0
+}
+
+@Export("PhysicsHashHi")
+pub fun PhysicsHashHi() -> I32 {
+	if let .Some(c) = active {
+		return ((c.sb.PhysicsHash64() >> 32u64) & 0xFFFFFFFFu64) as I32
+	}
+	0
+}
+
+@Export("PhysicsHashLo")
+pub fun PhysicsHashLo() -> I32 {
+	if let .Some(c) = active {
+		return (c.sb.PhysicsHash64() & 0xFFFFFFFFu64) as I32
+	}
+	0
+}
+
+@Export("Render")
+pub fun Render() {
+	if let .Some(c) = active {
+		c.renderer.config.enableShadows = c.sb.enableShadows
+		_ = stage3d_sandbox.RenderSoftSceneInto(var c.renderer, var c.sb.scene, c.sb.camera, var c.pixels, c.w, c.h)
+		let edges = c.sb.CollectOverlayEdges()
+		stage3d_sandbox.DrawWireAndCrosshairOverlay(var c.pixels, c.w, c.h, edges.AsSlice(), c.w / 2, c.h / 2, true)
+		// Unpack U32 (0xRRGGBBAA) -> RGBA8 byte order for ImageData
+		let n = c.w * c.h
+		var i: I64 = 0
+		for i < n {
+			let px = c.pixels[i]
+			let base = i * 4
+			c.rgbaOut[base] = draw2d.RgbaToR(px)
+			c.rgbaOut[base + 1] = draw2d.RgbaToG(px)
+			c.rgbaOut[base + 2] = draw2d.RgbaToB(px)
+			c.rgbaOut[base + 3] = draw2d.RgbaToA(px)
+			i += 1
+		}
+		// Refresh reserved CMD_STREAM_V1 buffer
+		match c.sb.EncodeCurrentCmdStream() {
+			.Ok(bs) => {
+				let copyN = if bs.Len() < c.cmdCap {
+					bs.Len()
+				} else {
+					c.cmdCap
+				}
+				var j: I64 = 0
+				for j < copyN {
+					c.cmdPtr[j] = bs[j]
+					j += 1
+				}
+				c.cmdLen = copyN
+			}
+			.Err(_) => {
+				c.cmdLen = 0
+			}
+		}
+	}
+}
+
+@Export("SetMode")
+pub fun SetMode(modeTag: I32) {
+	if let .Some(c) = active {
+		c.sb.SetShadingMode(core.ShadingMode.FromTag(modeTag as U8))
+	}
+}
+
+@Export("SetWireframe")
+pub fun SetWireframe(on: I32) {
+	if let .Some(c) = active {
+		c.sb.wireframe = on != 0
+	}
+}
+
+@Export("SetShadows")
+pub fun SetShadows(on: I32) {
+	if let .Some(c) = active {
+		c.sb.enableShadows = on != 0
+	}
+}
+
+@Export("SetShowBvh")
+pub fun SetShowBvh(on: I32) {
+	if let .Some(c) = active {
+		c.sb.showBvhBounds = on != 0
+	}
+}
+
+@Export("SetPlayAnim")
+pub fun SetPlayAnim(on: I32) {
+	if let .Some(c) = active {
+		c.sb.playAnim = on != 0
+	}
+}
+
+@Export("OrbitDrag")
+pub fun OrbitDrag(dx: F64, dy: F64) {
+	if let .Some(c) = active {
+		c.sb.controls.OnRotate(dx, dy)
+	}
+}
+
+@Export("OrbitZoom")
+pub fun OrbitZoom(delta: F64) {
+	if let .Some(c) = active {
+		c.sb.controls.OnZoom(delta)
+	}
+}
+
+@Export("ClickViewport")
+pub fun ClickViewport(px: F64, py: F64, throwMode: I32) {
+	if let .Some(c) = active {
+		_ = c.sb.HandleViewportClick(px, py, throwMode != 0)
+	}
+}
+
+@Export("ThrowDefault")
+pub fun ThrowDefault() {
+	if let .Some(c) = active {
+		var acts = core.HudActions{}
+		acts.throwSphere = true
+		_ = c.sb.ApplyHudActions(acts)
+	}
+}
+
+@Export("ResetTower")
+pub fun ResetTower() {
+	if let .Some(c) = active {
+		_ = c.sb.ResetTower()
+	}
+}
+
+@Export("ResetCamera")
+pub fun ResetCamera() {
+	if let .Some(c) = active {
+		c.sb.SetOrbitPose(35.0, 24.0, 14.0)
+	}
+}
+
+pub fun Main() -> I64 {
+	0
+}

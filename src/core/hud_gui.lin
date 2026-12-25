@@ -1,0 +1,349 @@
+//! `gui@0.2.1` 240px left `MidnightDark` control panel and `font@0.1.6`
+//! `RasterWorkspace` + `RasterizeGlyphInto` CJK/ASCII TrueType HUD rasterizer.
+
+import core.math
+import draw2d
+import font
+import gui
+
+/// Reusable TrueType HUD font state (`RasterWorkspace` + coverage buffer).
+pub struct HudFontState {
+	pub loaded: ?font.Font
+	pub ws: font.RasterWorkspace
+	pub cov: List[U8]
+	pub totalGlyphsDrawn: I64
+	pub totalAlphaPixels: I64
+}
+
+def HudFontState {
+	pub fun New(ttfBytes: List[U8]) -> HudFontState {
+		var loaded: ?font.Font = .None
+		if ttfBytes.Len() > 0 {
+			match font.Font.Parse(ttfBytes, font.FontOptions{}) {
+				.Ok(f) => {
+					loaded = .Some(f)
+				}
+				.Err(_) => {}
+			}
+		}
+		HudFontState{
+			loaded: loaded
+			ws: font.RasterWorkspace.WithCapacity(512, 128)
+			cov: List[U8].WithCapacity(4096)
+			totalGlyphsDrawn: 0
+			totalAlphaPixels: 0
+		}
+	}
+
+	pub fun IsLoaded(self) -> Bool {
+		match self.loaded {
+			.Some(_) => true
+			.None => false
+		}
+	}
+}
+
+/// Decodes the next UTF-8 codepoint starting at byte offset `pos`.
+fun NextUtf8Codepoint(bytes: Slice[U8], var pos: I64) -> U32 {
+	if pos >= bytes.Len() {
+		return 0u32
+	}
+	let b0 = bytes[pos] as U32
+	if (b0 & 0x80u32) == 0u32 {
+		pos += 1
+		return b0
+	}
+	if (b0 & 0xE0u32) == 0xC0u32 && pos + 1 < bytes.Len() {
+		let b1 = bytes[pos + 1] as U32
+		pos += 2
+		return ((b0 & 0x1Fu32) << 6u32) | (b1 & 0x3Fu32)
+	}
+	if (b0 & 0xF0u32) == 0xE0u32 && pos + 2 < bytes.Len() {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		pos += 3
+		return ((b0 & 0x0Fu32) << 12u32) | ((b1 & 0x3Fu32) << 6u32) | (b2 & 0x3Fu32)
+	}
+	if (b0 & 0xF8u32) == 0xF0u32 && pos + 3 < bytes.Len() {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		let b3 = bytes[pos + 3] as U32
+		pos += 4
+		return ((b0 & 0x07u32) << 18u32) | ((b1 & 0x3Fu32) << 12u32) | ((b2 & 0x3Fu32) << 6u32) | (b3 & 0x3Fu32)
+	}
+	pos += 1
+	b0
+}
+
+/// Rasterizes UTF-8 `text` onto `surf` using `font.RasterizeGlyphInto` with alpha blending.
+/// Returns `true` if the embedded TrueType font handled the string.
+pub fun DrawHudTextToSurface(
+	var state: HudFontState,
+	var surf: draw2d.SurfaceRgba,
+	x: I64,
+	y: I64,
+	text: String,
+	color: U32,
+	emPx: F64
+) -> Bool {
+	let f = match state.loaded {
+		.Some(ff) => ff
+		.None => return false
+	}
+	let bytes = text.Bytes()
+	var pos: I64 = 0
+	var penX = x
+	let baselineY = y + math.Round(emPx * 0.85) as I64
+	let rgb = color & 0xFFFFFF00u32
+	for pos < bytes.Len() {
+		let cp = NextUtf8Codepoint(bytes, var pos)
+		if cp == 0u32 {
+			break
+		}
+		if cp == 32u32 {
+			penX += math.Max(4.0, math.Round(emPx * 0.36)) as I64
+			continue
+		}
+		let gid = f.GlyphId(cp)
+		match f.RasterizeGlyphInto(gid, emPx, var state.ws, var state.cov) {
+			.Ok(bm) => {
+				if bm.width > 0 && bm.height > 0 && state.cov.Len() >= bm.width * bm.height {
+					// Pre-count non-zero alpha pixels for HUD verification assertions
+					var k: I64 = 0
+					let n = bm.width * bm.height
+					for k < n {
+						if state.cov[k] > 0u8 {
+							state.totalAlphaPixels += 1
+						}
+						k += 1
+					}
+					let gx = penX + bm.left
+					let gy = baselineY - bm.top
+					surf.BlitAlphaMask(gx, gy, state.cov.AsSlice()[0..n], bm.width, bm.height, rgb | 0xFFu32)
+					state.totalGlyphsDrawn += 1
+				}
+				penX += if bm.advancePx > 0 {
+					bm.advancePx
+				} else {
+					math.Round(emPx * 0.55) as I64
+				}
+			}
+			.Err(_) => {
+				penX += math.Round(emPx * 0.55) as I64
+			}
+		}
+	}
+	true
+}
+
+/// Boxed variant safe for capture inside `gui.SoftwareSurface.RenderWithGlyphBlitter` closures.
+pub fun DrawHudTextToSurfaceBox(
+	state: ^HudFontState,
+	var surf: draw2d.SurfaceRgba,
+	x: I64,
+	y: I64,
+	text: String,
+	color: U32,
+	emPx: F64
+) -> Bool {
+	let f = match state.loaded {
+		.Some(ff) => ff
+		.None => return false
+	}
+	let bytes = text.Bytes()
+	var pos: I64 = 0
+	var penX = x
+	let baselineY = y + math.Round(emPx * 0.85) as I64
+	let rgb = color & 0xFFFFFF00u32
+	var ws = state.ws
+	var cov = state.cov
+	for pos < bytes.Len() {
+		let cp = NextUtf8Codepoint(bytes, var pos)
+		if cp == 0u32 {
+			break
+		}
+		if cp == 32u32 {
+			penX += math.Max(4.0, math.Round(emPx * 0.36)) as I64
+			continue
+		}
+		let gid = f.GlyphId(cp)
+		match f.RasterizeGlyphInto(gid, emPx, var ws, var cov) {
+			.Ok(bm) => {
+				if bm.width > 0 && bm.height > 0 && cov.Len() >= bm.width * bm.height {
+					var k: I64 = 0
+					let n = bm.width * bm.height
+					for k < n {
+						if cov[k] > 0u8 {
+							state.totalAlphaPixels += 1
+						}
+						k += 1
+					}
+					let gx = penX + bm.left
+					let gy = baselineY - bm.top
+					surf.BlitAlphaMask(gx, gy, cov.AsSlice()[0..n], bm.width, bm.height, rgb | 0xFFu32)
+					state.totalGlyphsDrawn += 1
+				}
+				penX += if bm.advancePx > 0 {
+					bm.advancePx
+				} else {
+					math.Round(emPx * 0.55) as I64
+				}
+			}
+			.Err(_) => {
+				penX += math.Round(emPx * 0.55) as I64
+			}
+		}
+	}
+	state.ws = ws
+	state.cov = cov
+	true
+}
+
+/// Counts non-empty alpha coverage pixels produced when rasterizing `text` at `emPx` (used by unit tests).
+pub fun MeasureHudTextAlphaPixels(var state: HudFontState, text: String, emPx: F64) -> I64 {
+	let f = match state.loaded {
+		.Some(ff) => ff
+		.None => return 0
+	}
+	let bytes = text.Bytes()
+	var pos: I64 = 0
+	var nonZero: I64 = 0
+	for pos < bytes.Len() {
+		let cp = NextUtf8Codepoint(bytes, var pos)
+		if cp == 0u32 || cp == 32u32 {
+			continue
+		}
+		let gid = f.GlyphId(cp)
+		match f.RasterizeGlyphInto(gid, emPx, var state.ws, var state.cov) {
+			.Ok(bm) => {
+				let n = bm.width * bm.height
+				var i: I64 = 0
+				for i < n && i < state.cov.Len() {
+					if state.cov[i] > 0u8 {
+						nonZero += 1
+					}
+					i += 1
+				}
+			}
+			.Err(_) => {}
+		}
+	}
+	nonZero
+}
+
+/// `MidnightDark` theme matching `21b-perf-and-ui-design-guide.md` §2.1 & Spec 73 §2.
+pub fun MidnightDarkTheme() -> gui.Theme {
+	var t = gui.Theme.Dark()
+	t.background = gui.Color.FromU32(COLOR_BG_VOID)
+	t.surface = gui.Color.FromU32(COLOR_SURFACE_SOLID)
+	t.surfaceAlt = gui.Color.Rgba(22u8, 32u8, 51u8, 255u8)
+	t.panelHeader = gui.Color.Rgba(22u8, 32u8, 51u8, 255u8)
+	t.border = gui.Color.FromU32(COLOR_BORDER_GRID)
+	t.borderFocused = gui.Color.FromU32(COLOR_PRIMARY_CYAN)
+	t.text = gui.Color.FromU32(COLOR_TEXT_PRIMARY)
+	t.textMuted = gui.Color.FromU32(COLOR_TEXT_MUTED)
+	t.accent = gui.Color.FromU32(COLOR_PRIMARY_CYAN)
+	t.accentHover = gui.Color.FromU32(COLOR_ACCENT_GLOW)
+	t.accentActive = gui.Color.Rgb(14u8, 165u8, 233u8)
+	t.accentText = gui.Color.FromU32(COLOR_BG_VOID)
+	t.controlBg = gui.Color.FromU32(COLOR_BORDER_GRID)
+	t.controlHover = gui.Color.Rgb(51u8, 65u8, 85u8)
+	t.controlActive = gui.Color.FromU32(COLOR_SURFACE_SOLID)
+	t.inputBg = gui.Color.FromU32(COLOR_BG_VOID)
+	t.success = gui.Color.FromU32(COLOR_HEALTHY)
+	t.warning = gui.Color.FromU32(COLOR_WARN)
+	t.danger = gui.Color.FromU32(COLOR_DANGER)
+	t.spacing = 6.0
+	t.padding = 8.0
+	t.cornerRadius = 6.0
+	t.borderWidth = 1.0
+	t.itemHeight = 22.0
+	t
+}
+
+/// Interactive actions emitted by the 240px left control panel.
+pub struct HudActions {
+	pub setMode: ?ShadingMode = .None
+	pub toggleWireframe: Bool = false
+	pub toggleShadows: Bool = false
+	pub toggleBvh: Bool = false
+	pub toggleAnim: Bool = false
+	pub resetTower: Bool = false
+	pub throwSphere: Bool = false
+	pub resetCamera: Bool = false
+}
+
+/// Builds the 240px left control panel `gui.DrawList` in `MidnightDark` styling.
+pub fun BuildControlPanelDrawList(
+	ctx: gui.UiContext,
+	inp: gui.GuiInput,
+	panelH: F64,
+	mode: ShadingMode,
+	wireframe: Bool,
+	shadows: Bool,
+	showBvh: Bool,
+	playAnim: Bool,
+	backend: BackendKind,
+	telem: SandboxTelemetry
+) -> struct(gui.DrawList, HudActions) {
+	ctx.BeginFrameWithTheme(inp, MidnightDarkTheme())
+	ctx.BeginPanel("3D沙盒控制台", panelH - 16.0)
+
+	var acts = HudActions{}
+
+	_ = ctx.MutedLabel("着色模式")
+	if ctx.RadioButton("Unlit 无光照", mode.ToTag() == 0u8) {
+		acts.setMode = .Some(.Unlit)
+	}
+	if ctx.RadioButton("BlinnPhong 高光", mode.ToTag() == 1u8) {
+		acts.setMode = .Some(.BlinnPhong)
+	}
+	if ctx.RadioButton("PbrLite 物理", mode.ToTag() == 2u8) {
+		acts.setMode = .Some(.PbrLite)
+	}
+	_ = ctx.Separator()
+
+	let nw = ctx.Checkbox("线框模式", wireframe)
+	if nw != wireframe {
+		acts.toggleWireframe = true
+	}
+	let ns = ctx.Checkbox("阴影贴图", shadows)
+	if ns != shadows {
+		acts.toggleShadows = true
+	}
+	let nb = ctx.Checkbox("BVH包围盒", showBvh)
+	if nb != showBvh {
+		acts.toggleBvh = true
+	}
+	let na = ctx.Checkbox("骨骼动画", playAnim)
+	if na != playAnim {
+		acts.toggleAnim = true
+	}
+	_ = ctx.Separator()
+
+	_ = ctx.MutedLabel("后端: " + backend.Label())
+	if ctx.PrimaryButton("发射测试球") {
+		acts.throwSphere = true
+	}
+	if ctx.Button("重置物理堆叠") {
+		acts.resetTower = true
+	}
+	if ctx.Button("重置视角") {
+		acts.resetCamera = true
+	}
+	_ = ctx.Separator()
+
+	_ = ctx.LabelColored(
+		"FPS: " + (math.Round(telem.fps) as I64).ToString() + "  " +
+			(math.Round(telem.frameMs * 10.0) / 10.0).ToString() + "ms",
+		gui.Color.FromU32(COLOR_ACCENT_GLOW)
+	)
+	_ = ctx.MutedLabel("Tris: " + telem.visibleTris.ToString() + "/" + telem.submittedTris.ToString())
+	_ = ctx.MutedLabel("剔除率: " + (math.Round(telem.cullRatioPct) as I64).ToString() + "%")
+	_ = ctx.MutedLabel("刚体: " + telem.activeBodies.ToString() + "活 / " + telem.sleepingBodies.ToString() + "休眠")
+	_ = ctx.MutedLabel("Step: " + telem.stepCount.ToString() + "  Pick: " + telem.lastPickMaterial)
+
+	_ = ctx.EndPanel()
+	let dl = ctx.EndFrame()
+	.(dl, acts)
+}

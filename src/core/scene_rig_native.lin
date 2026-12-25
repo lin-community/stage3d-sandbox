@@ -1,0 +1,23 @@
+//! Native glTF scene import path (`render3d.FromGltfScene` including embedded PNG decode).
+@file:When(BuildTarget.ARCH != .Wasm32)
+
+import gltf
+import render3d
+
+pub fun ImportGltfRigMeshAndTex(asset: gltf.GltfAsset) -> ?struct(render3d.Mesh3d, render3d.Texture3d) {
+	let rLimits = render3d.Render3dLimits.Default()
+	let imported = match render3d.FromGltfScene(asset, -1, rLimits) {
+		.Ok(sc) => sc
+		.Err(_) => return .None
+	}
+	if imported.meshes.Len() == 0 {
+		return .None
+	}
+	let m = imported.meshes[0]
+	let tex = if imported.textures.Len() > 0 {
+		imported.textures[0]
+	} else {
+		BuildCyanEditorialTexture64()
+	}
+	.Some(.(m, tex))
+}

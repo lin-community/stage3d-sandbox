@@ -1,0 +1,102 @@
+//! Thin surface adapter bridging `List[U32]` RGBA8888 buffers to `draw2d.SurfaceRgba`
+//! so `src/core` stays 100% pure and free of raw-pointer construction (`draw2d.SurfaceRgba.FromRaw`).
+
+import draw2d
+import gui
+import render3d
+import stage3d_sandbox.core
+
+/// Renders `scene` from `camera` into caller-owned tightly packed `RGBA8888` `pixels` (`w * h`).
+pub fun RenderSoftSceneInto(
+	var renderer: render3d.SoftRenderer3d,
+	var scene: render3d.Scene3d,
+	camera: render3d.Camera3d,
+	var pixels: List[U32],
+	width: I64,
+	height: I64
+) -> Unit ! render3d.Render3dError {
+	let need = width * height
+	if width <= 0 || height <= 0 || pixels.Len() < need {
+		return .Err(render3d.Render3dError.New(.InvalidArgument, "surface_bridge: pixel buffer too small"))
+	}
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` and verified to hold at least `width * height` elements.
+		var surf = unsafe {
+			draw2d.SurfaceRgba.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		return renderer.RenderScene(var scene, camera, var surf)
+	}
+}
+
+/// Composites an `RGBA8888` buffer over `dstPixels` via `draw2d.SurfaceRgba.BlitRgbaBuffer`.
+pub fun BlitRgbaInto(
+	var dstPixels: List[U32],
+	dstW: I64,
+	dstH: I64,
+	dstX: I64,
+	dstY: I64,
+	srcPixels: Slice[U32],
+	srcW: I64,
+	srcH: I64,
+	blendAlpha: Bool
+) {
+	if dstW <= 0 || dstH <= 0 || dstPixels.Len() < dstW * dstH {
+		return
+	}
+	fixed (dstPixels) {
+		// SAFETY: `dstPixels` is pinned by `fixed` and holds at least `dstW * dstH` elements.
+		var surf = unsafe {
+			draw2d.SurfaceRgba.FromRaw(dstPixels.AsPtr(), dstPixels.Len(), dstW, dstH)
+		}
+		surf.BlitRgbaBuffer(dstX, dstY, srcPixels, srcW, srcH, srcW, blendAlpha)
+	}
+}
+
+/// Rasterizes a `gui.DrawList` onto `guiSurf` using `fontCtx` for CJK/ASCII TrueType glyphs,
+/// falling back to `gui`'s built-in bitmap font if any glyph cannot be rasterized.
+pub fun RenderGuiDrawList(var guiSurf: gui.SoftwareSurface, drawList: gui.DrawList, var fontCtx: core.HudFontState) {
+	let fbox = box fontCtx
+	guiSurf.RenderWithGlyphBlitter(
+		drawList,
+		(var surf: draw2d.SurfaceRgba, x: I64, y: I64, text: String, color: U32, scale: I64) => {
+			let emPx = if scale > 1 { (scale * 11) as F64 } else { 13.0 }
+			core.DrawHudTextToSurfaceBox(fbox, var surf, x, y, text, color, emPx)
+		}
+	)
+	fontCtx.totalGlyphsDrawn = fbox.totalGlyphsDrawn
+	fontCtx.totalAlphaPixels = fbox.totalAlphaPixels
+}
+
+/// Draws a wireframe overlay (projected edges) and crosshair directly into `pixels` via `draw2d`.
+pub fun DrawWireAndCrosshairOverlay(
+	var pixels: List[U32],
+	width: I64,
+	height: I64,
+	edges: Slice[core.ScreenEdge2d],
+	crosshairX: I64,
+	crosshairY: I64,
+	showCrosshair: Bool
+) {
+	if width <= 0 || height <= 0 || pixels.Len() < width * height {
+		return
+	}
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` and holds at least `width * height` elements.
+		var surf = unsafe {
+			draw2d.SurfaceRgba.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		var i: I64 = 0
+		for i < edges.Len() {
+			let e = edges[i]
+			surf.DrawLine(e.x0, e.y0, e.x1, e.y1, e.color)
+			i += 1
+		}
+		if showCrosshair && crosshairX >= 0 && crosshairX < width && crosshairY >= 0 && crosshairY < height {
+			let c = core.COLOR_ACCENT_GLOW
+			surf.DrawLine(crosshairX - 6, crosshairY, crosshairX - 2, crosshairY, c)
+			surf.DrawLine(crosshairX + 2, crosshairY, crosshairX + 6, crosshairY, c)
+			surf.DrawLine(crosshairX, crosshairY - 6, crosshairX, crosshairY - 2, c)
+			surf.DrawLine(crosshairX, crosshairY + 2, crosshairX, crosshairY + 6, c)
+		}
+	}
+}

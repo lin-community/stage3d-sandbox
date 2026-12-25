@@ -1,0 +1,196 @@
+//! Loads `mech_rig.glb` via `gltf.LoadGlb` + `render3d.FromGltfScene` (with pure-Lin fallback),
+//! and evaluates per-frame CPU Linear Blend Skinning via `gltf.SampleSkinMatrices` +
+//! `render3d.ApplySkinningInto` into reusable buffers (zero per-frame mesh realloc).
+
+import core.math
+import gltf
+import render3d
+import vecmath
+
+pub struct MechRigState {
+	pub usingGltf: Bool
+	pub asset: ?gltf.GltfAsset
+	pub restPositions: List[F32]
+	pub restNormals: List[F32]
+	pub joints: List[U16]
+	pub weights: List[F32]
+	pub uvs: List[F32]
+	pub indices: List[U32]
+	pub texture: render3d.Texture3d
+	pub jointMats: List[F32]
+	pub deformedPositions: List[F32]
+	pub deformedNormals: List[F32]
+	pub animTimeSec: F64
+}
+
+fun CopyListF32(src: List[F32]) -> List[F32] {
+	var out: List[F32] = List[F32].WithCapacity(src.Len())
+	out.AppendSlice(src.AsSlice())
+	out
+}
+
+fun CopyListU16(src: List[U16]) -> List[U16] {
+	var out: List[U16] = List[U16].WithCapacity(src.Len())
+	out.AppendSlice(src.AsSlice())
+	out
+}
+
+fun CopyListU32(src: List[U32]) -> List[U32] {
+	var out: List[U32] = List[U32].WithCapacity(src.Len())
+	out.AppendSlice(src.AsSlice())
+	out
+}
+
+fun InitFromFallback() -> MechRigState {
+	let mesh = BuildFallbackRiggedMesh()
+	let tex = BuildCyanEditorialTexture64()
+	MechRigState{
+		usingGltf: false
+		asset: .None
+		restPositions: CopyListF32(mesh.positions)
+		restNormals: CopyListF32(mesh.normals)
+		joints: CopyListU16(mesh.joints)
+		weights: CopyListF32(mesh.weights)
+		uvs: CopyListF32(mesh.uvs)
+		indices: CopyListU32(mesh.indices)
+		texture: tex
+		jointMats: List[F32].WithCapacity(48)
+		deformedPositions: CopyListF32(mesh.positions)
+		deformedNormals: CopyListF32(mesh.normals)
+		animTimeSec: 0.0
+	}
+}
+
+def MechRigState {
+	/// Attempts to load embedded GLB bytes via `gltf.LoadGlb` and `render3d.FromGltfScene`;
+	/// falls back cleanly to `BuildFallbackRiggedMesh()` on any parse/import failure.
+	pub fun Load(glbBytes: List[U8]) -> MechRigState {
+		if glbBytes.Len() == 0 {
+			return InitFromFallback()
+		}
+		let gLimits = gltf.Limits.Default()
+		let asset = match gltf.LoadGlb(glbBytes, gLimits) {
+			.Ok(a) => a
+			.Err(_) => return InitFromFallback()
+		}
+		let pair = match ImportGltfRigMeshAndTex(asset) {
+			.Some(p) => p
+			.None => return InitFromFallback()
+		}
+		let m = pair.0
+		let hasSkinData = asset.skins.Len() > 0 && m.joints.Len() == m.VertexCount() * 4 &&
+			m.weights.Len() == m.VertexCount() * 4
+		if !hasSkinData {
+			return InitFromFallback()
+		}
+		let tex = pair.1
+		let jCount = asset.skins[0].joints.Len()
+		var jMats: List[F32] = List[F32].WithCapacity(jCount * 16)
+		var ji: I64 = 0
+		for ji < jCount * 16 {
+			jMats.Push(0.0f32)
+			ji += 1
+		}
+		MechRigState{
+			usingGltf: true
+			asset: .Some(asset)
+			restPositions: CopyListF32(m.positions)
+			restNormals: CopyListF32(m.normals)
+			joints: CopyListU16(m.joints)
+			weights: CopyListF32(m.weights)
+			uvs: CopyListF32(m.uvs)
+			indices: CopyListU32(m.indices)
+			texture: tex
+			jointMats: jMats
+			deformedPositions: CopyListF32(m.positions)
+			deformedNormals: CopyListF32(m.normals)
+			animTimeSec: 0.0
+		}
+	}
+
+	/// Evaluates skin matrices and applies CPU Linear Blend Skinning into reusable buffers.
+	pub fun SampleAndSkin(var self, tSec: F64) -> Unit ! SandboxError {
+		let loopT = tSec - math.Floor(tSec / 2.0) * 2.0
+		self.animTimeSec = loopT
+		match self.asset {
+			.Some(a) => {
+				let animIdx = if a.animations.Len() > 0 { 0 } else { -1 }
+				let needMats = a.skins[0].joints.Len() * 16
+				for self.jointMats.Len() < needMats {
+					self.jointMats.Push(0.0f32)
+				}
+				match gltf.SampleSkinMatrices(a, 0, animIdx, loopT, var self.jointMats) {
+					.Ok(_) => {}
+					.Err(e) => return .Err(SandboxError.New(.InvalidAsset, e.ToString()))
+				}
+			}
+			.None => {
+				SampleFallbackSkinMatrices(loopT, var self.jointMats)
+			}
+		}
+		match render3d.ApplySkinningInto(
+			self.restPositions.AsSlice(),
+			self.restNormals.AsSlice(),
+			self.joints.AsSlice(),
+			self.weights.AsSlice(),
+			self.jointMats.AsSlice(),
+			var self.deformedPositions,
+			var self.deformedNormals
+		) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(SandboxError.New(.RenderFailure, e.ToString()))
+		}
+	}
+
+	/// Copies current deformed vertex/normal buffers into `dstMesh` and updates bounds.
+	pub fun WriteIntoMesh(self, var dstMesh: render3d.Mesh3d) {
+		let n = self.deformedPositions.Len()
+		if dstMesh.positions.Len() != n {
+			dstMesh.positions.Clear()
+			dstMesh.positions.AppendSlice(self.deformedPositions.AsSlice())
+		} else {
+			var i: I64 = 0
+			for i < n {
+				dstMesh.positions.Set(i, self.deformedPositions[i])
+				i += 1
+			}
+		}
+		let nn = self.deformedNormals.Len()
+		if dstMesh.normals.Len() != nn {
+			dstMesh.normals.Clear()
+			dstMesh.normals.AppendSlice(self.deformedNormals.AsSlice())
+		} else {
+			var i: I64 = 0
+			for i < nn {
+				dstMesh.normals.Set(i, self.deformedNormals[i])
+				i += 1
+			}
+		}
+		dstMesh.RecomputeBounds()
+	}
+
+	/// Constructs the initial `Mesh3d` carrying rest topology, UVs, indices, and skin attributes.
+	pub fun BuildInitialMesh(self) -> render3d.Mesh3d {
+		let limits = render3d.Render3dLimits.Default()
+		match render3d.Mesh3d.Create(
+			"mech_rig",
+			CopyListF32(self.deformedPositions),
+			CopyListF32(self.deformedNormals),
+			CopyListF32(self.uvs),
+			CopyListU32(self.indices),
+			limits
+		) {
+			.Ok(m) => {
+				var mm = m
+				mm.joints = CopyListU16(self.joints)
+				mm.weights = CopyListF32(self.weights)
+				return mm
+			}
+			.Err(_) => render3d.Mesh3d.Box(1.2, 2.6, 1.2)
+		}
+	}
+
+	pub fun TriangleCount(self) -> I64 {
+		self.indices.Len() / 3
+	}
+}

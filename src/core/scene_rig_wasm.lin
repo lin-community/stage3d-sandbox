@@ -1,0 +1,71 @@
+//! WASM32 glTF primitive import path avoiding `image.Decode`, which triggers a
+//! `Lin 0.21.3` `native_wasm32.lin:2185` codegen bug (`i64.sub` type mismatch on
+//! unary negation of a wrapped `i32`). Uses the identical glTF mesh, skeleton,
+//! and animation data with our procedural `Lin Cyan Editorial` 64x64 texture.
+// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-110 (upstream: linlang-dev/lin#93)
+@file:When(BuildTarget.ARCH == .Wasm32)
+
+import gltf
+import render3d
+
+pub fun ImportGltfRigMeshAndTex(asset: gltf.GltfAsset) -> ?struct(render3d.Mesh3d, render3d.Texture3d) {
+	if asset.meshes.Len() == 0 || asset.meshes[0].primitives.Len() == 0 {
+		return .None
+	}
+	let prim = asset.meshes[0].primitives[0]
+	if prim.mode != gltf.MODE_TRIANGLES {
+		return .None
+	}
+	let limits = render3d.Render3dLimits.Default()
+	var mesh = match render3d.Mesh3d.Create(
+		asset.meshes[0].name,
+		CopyListF32(prim.positions),
+		CopyListF32(prim.normals),
+		CopyListF32(prim.texCoords),
+		CopyListU32(prim.indices),
+		limits
+	) {
+		.Ok(m) => m
+		.Err(_) => return .None
+	}
+	if mesh.normals.Len() == 0 {
+		mesh.ComputeFlatNormals()
+	}
+	match prim.Attribute("JOINTS_0") {
+		.Some(ja) => {
+			if ja.componentCount == 4 && ja.values.Len() == mesh.VertexCount() * 4 {
+				var jOut: List[U16] = List[U16].WithCapacity(ja.values.Len())
+				var ji: I64 = 0
+				for ji < ja.values.Len() {
+					let fv = ja.values[ji]
+					let iv = if fv < 0.0f32 {
+						0
+					} else if fv > 65535.0f32 {
+						65535
+					} else {
+						fv as I64
+					}
+					jOut.Push(iv as U16)
+					ji += 1
+				}
+				mesh.joints = jOut
+			}
+		}
+		.None => {}
+	}
+	match prim.Attribute("WEIGHTS_0") {
+		.Some(wa) => {
+			if wa.componentCount == 4 && wa.values.Len() == mesh.VertexCount() * 4 {
+				var wOut: List[F32] = List[F32].WithCapacity(wa.values.Len())
+				var wi: I64 = 0
+				for wi < wa.values.Len() {
+					wOut.Push(wa.values[wi])
+					wi += 1
+				}
+				mesh.weights = wOut
+			}
+		}
+		.None => {}
+	}
+	.Some(.(mesh, BuildCyanEditorialTexture64()))
+}

@@ -1,0 +1,466 @@
+//! `render3d.Scene3d` assembly, dynamic physics transform sync, `Frustum3` cull stats,
+//! shading-mode switching (`Unlit` / `BlinnPhong` / `PbrLite`), and wireframe edge projection.
+
+import core.math
+import render3d
+import vecmath
+
+pub struct SceneHandles {
+	pub terrainNode: render3d.NodeId
+	pub mechNode: render3d.NodeId
+	pub mechMeshIdx: I32
+	pub mechTexIdx: I32
+	pub padNode: render3d.NodeId
+	pub wallNodes: List[render3d.NodeId]
+	pub dynNodes: List[render3d.NodeId]
+	pub unitBoxMesh: I32
+	pub unitSphereMesh: I32
+	pub unitCapsuleMesh: I32
+	pub terrainMatIdx: I32
+	pub mechMatIdx: I32
+	pub padMatIdx: I32
+	pub dynMatStart: I32
+	pub dynMatCount: I32
+}
+
+fun MakeBaseMaterial(
+	mode: ShadingMode,
+	rgba: vecmath.Vec4,
+	texIdx: I32,
+	metallic: F32,
+	roughness: F32
+) -> render3d.Material3d {
+	match mode {
+		.Unlit => .Unlit{
+			color: rgba
+			baseColorTexture: texIdx
+			doubleSided: false
+			transparent: false
+		}
+		.BlinnPhong => .BlinnPhong{
+			baseColor: rgba
+			specularColor: vecmath.Vec3.New(0.55, 0.65, 0.78)
+			shininess: 32.0f32
+			baseColorTexture: texIdx
+			doubleSided: false
+			transparent: false
+		}
+		.PbrLite => .PbrLite{
+			baseColor: rgba
+			metallic: metallic
+			roughness: roughness
+			baseColorTexture: texIdx
+			normalTexture: -1
+			doubleSided: false
+			transparent: false
+		}
+	}
+}
+
+fun ColorU32ToVec4(c: U32) -> vecmath.Vec4 {
+	vecmath.Vec4.New(RgbaChannelR(c) as F64, RgbaChannelG(c) as F64, RgbaChannelB(c) as F64, 1.0)
+}
+
+/// Builds the complete `render3d.Scene3d` (terrain, rigged mech beacon, pad, fence walls,
+/// dynamic physics bodies, directional main light + 2 colored point lights + hemisphere).
+pub fun BuildSandboxScene(
+	terrain: TerrainData,
+	rig: MechRigState,
+	phys: PhysicsSandbox,
+	mode: ShadingMode
+) -> struct(render3d.Scene3d, SceneHandles) ! SandboxError {
+	var scene = render3d.Scene3d.New()
+	scene.clearColor = COLOR_BG_VOID
+	scene.ambientColor = vecmath.Vec3.New(0.14, 0.18, 0.24)
+	scene.fog = render3d.Fog3d{
+		mode: .Linear{ start: 18.0f32; end: 42.0f32 }
+		color: vecmath.Vec3.New(0.043, 0.071, 0.125)
+	}
+
+	// Lights: 1 shadow-casting directional + 2 colored point lights + hemisphere fill
+	_ = match scene.AddLight(.Directional{
+		direction: vecmath.Vec3.New(-0.55, -0.82, -0.45).Normalize()
+		color: vecmath.Vec3.New(0.95, 0.97, 1.0)
+		intensity: 1.45f32
+		castShadow: true
+	}) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	_ = match scene.AddLight(.Point{
+		position: vecmath.Vec3.New(-4.2, 3.8, 2.5)
+		color: vecmath.Vec3.New(0.22, 0.74, 0.97) // #38BDF8 cyan
+		intensity: 2.2f32
+		range: 14.0f32
+	}) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	_ = match scene.AddLight(.Point{
+		position: vecmath.Vec3.New(4.5, 3.2, -1.5)
+		color: vecmath.Vec3.New(0.98, 0.75, 0.14) // #FBBF24 warm amber
+		intensity: 1.8f32
+		range: 14.0f32
+	}) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	_ = match scene.AddLight(.Hemisphere{
+		skyColor: vecmath.Vec3.New(0.24, 0.36, 0.56)
+		groundColor: vecmath.Vec3.New(0.05, 0.08, 0.14)
+		intensity: 0.65f32
+	}) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+
+	// Textures & shared meshes
+	let terrTexIdx = match scene.AddTexture(terrain.texture) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let mechTexIdx = match scene.AddTexture(rig.texture) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let terrMeshIdx = match scene.AddMesh(terrain.mesh) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let mechMeshIdx = match scene.AddMesh(rig.BuildInitialMesh()) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let unitBox = match scene.AddMesh(render3d.Mesh3d.Box(2.0, 2.0, 2.0)) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let unitSphere = match scene.AddMesh(render3d.Mesh3d.Sphere(1.0, 12, 8)) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let unitCapsule = match scene.AddMesh(render3d.Mesh3d.Cylinder(1.0, 1.0, 2.0, 10)) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+
+	// Base materials
+	let terrMatIdx = match scene.AddMaterial(MakeBaseMaterial(mode, vecmath.Vec4.One(), terrTexIdx, 0.08f32, 0.85f32)) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let mechMatIdx = match scene.AddMaterial(MakeBaseMaterial(mode, vecmath.Vec4.One(), mechTexIdx, 0.45f32, 0.36f32)) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let padMatIdx = match scene.AddMaterial(MakeBaseMaterial(mode, ColorU32ToVec4(COLOR_BORDER_GRID), -1, 0.25f32, 0.65f32)) {
+		.Ok(v) => v
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+
+	// Terrain node
+	let terrNode = match scene.AddNode("terrain", render3d.NodeId.Invalid()) {
+		.Ok(id) => id
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	_ = scene.AttachMesh(terrNode, terrMeshIdx, terrMatIdx)
+
+	// Rigged mech beacon node placed cleanly beside the physics collapse tower
+	let mechNode = match scene.AddNode("mech_rig", render3d.NodeId.Invalid()) {
+		.Ok(id) => id
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	_ = scene.SetTransform(mechNode, render3d.Transform3d{
+		position: vecmath.Vec3.New(-2.15, 0.0, -1.25)
+		rotation: vecmath.Quat.FromAxisAngle(vecmath.Vec3.UnitY(), 0.55)
+		scale: vecmath.Vec3.One()
+	})
+	_ = scene.AttachMesh(mechNode, mechMeshIdx, mechMatIdx)
+
+	// Subtle perimeter fence wall visuals matching physics3d static walls
+	var wallNodes: List[render3d.NodeId] = []
+	let padNode = match scene.AddNode("pad_rim", render3d.NodeId.Invalid()) {
+		.Ok(id) => id
+		.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+	}
+	let wallPos: Array[vecmath.Vec3, 8] = [
+		vecmath.Vec3.New(0.0, 0.28, -4.3),
+		vecmath.Vec3.New(4.5, 0.28, 0.16),
+		vecmath.Vec3.New(0.0, 0.28, 4.3),
+		vecmath.Vec3.New(4.5, 0.28, 0.16),
+		vecmath.Vec3.New(-4.3, 0.28, 0.0),
+		vecmath.Vec3.New(0.16, 0.28, 4.1),
+		vecmath.Vec3.New(4.3, 0.28, 0.0),
+		vecmath.Vec3.New(0.16, 0.28, 4.1)
+	]
+	var wi: I64 = 0
+	for wi < 4 {
+		let wn = match scene.AddNode("wall_" + wi.ToString(), padNode) {
+			.Ok(id) => id
+			.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+		}
+		_ = scene.SetTransform(wn, render3d.Transform3d{
+			position: wallPos[wi * 2]
+			rotation: vecmath.Quat.Identity()
+			scale: wallPos[wi * 2 + 1]
+		})
+		_ = scene.AttachMesh(wn, unitBox, padMatIdx)
+		wallNodes.Push(wn)
+		wi += 1
+	}
+
+	// Dynamic physics body nodes
+	let dynMatStart = scene.materials.Len() as I32
+	var dynNodes: List[render3d.NodeId] = []
+	var di: I64 = 0
+	for di < phys.dynamics.Len() {
+		let dv = phys.dynamics[di]
+		let dmIdx = match scene.AddMaterial(MakeBaseMaterial(mode, ColorU32ToVec4(dv.baseColor), -1, 0.28f32, 0.42f32)) {
+			.Ok(v) => v
+			.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+		}
+		let nid = match scene.AddNode(dv.label, render3d.NodeId.Invalid()) {
+			.Ok(id) => id
+			.Err(e) => return .Err(SandboxError.New(.RenderFailure, e.ToString()))
+		}
+		let mIdx = match dv.kind {
+			.BoxShape => unitBox
+			.SphereShape => unitSphere
+			.CapsuleShape => unitCapsule
+		}
+		_ = scene.AttachMesh(nid, mIdx, dmIdx)
+		dynNodes.Push(nid)
+		di += 1
+	}
+
+	scene.UpdateTransforms()
+	let handles = SceneHandles{
+		terrainNode: terrNode
+		mechNode: mechNode
+		mechMeshIdx: mechMeshIdx
+		mechTexIdx: mechTexIdx
+		padNode: padNode
+		wallNodes: wallNodes
+		dynNodes: dynNodes
+		unitBoxMesh: unitBox
+		unitSphereMesh: unitSphere
+		unitCapsuleMesh: unitCapsule
+		terrainMatIdx: terrMatIdx
+		mechMatIdx: mechMatIdx
+		padMatIdx: padMatIdx
+		dynMatStart: dynMatStart
+		dynMatCount: phys.dynamics.Len() as I32
+	}
+	.Ok(.(scene, handles))
+}
+
+/// Switches all scene materials to `mode` (`Unlit`, `BlinnPhong`, or `PbrLite`) without reallocating nodes.
+pub fun ApplyShadingMode(var scene: render3d.Scene3d, handles: SceneHandles, phys: PhysicsSandbox, mode: ShadingMode) {
+	scene.materials.Set(handles.terrainMatIdx as I64, MakeBaseMaterial(mode, vecmath.Vec4.One(), 0, 0.08f32, 0.85f32))
+	scene.materials.Set(
+		handles.mechMatIdx as I64,
+		MakeBaseMaterial(mode, vecmath.Vec4.One(), handles.mechTexIdx, 0.45f32, 0.36f32)
+	)
+	scene.materials.Set(
+		handles.padMatIdx as I64,
+		MakeBaseMaterial(mode, ColorU32ToVec4(COLOR_BORDER_GRID), -1, 0.25f32, 0.65f32)
+	)
+	var i: I64 = 0
+	for i < handles.dynMatCount as I64 && i < phys.dynamics.Len() {
+		let matIdx = handles.dynMatStart as I64 + i
+		if matIdx < scene.materials.Len() {
+			let col = phys.dynamics[i].baseColor
+			scene.materials.Set(matIdx, MakeBaseMaterial(mode, ColorU32ToVec4(col), -1, 0.28f32, 0.42f32))
+		}
+		i += 1
+	}
+}
+
+/// Syncs `physics3d` dynamic body poses to `Scene3d` nodes (spawning extra nodes for thrown spheres).
+pub fun SyncPhysicsToScene(
+	var scene: render3d.Scene3d,
+	var handles: SceneHandles,
+	phys: PhysicsSandbox,
+	mode: ShadingMode
+) {
+	for handles.dynNodes.Len() < phys.dynamics.Len() {
+		let idx = handles.dynNodes.Len()
+		let dv = phys.dynamics[idx]
+		let dmIdx = match scene.AddMaterial(MakeBaseMaterial(mode, ColorU32ToVec4(dv.baseColor), -1, 0.35f32, 0.30f32)) {
+			.Ok(v) => v
+			.Err(_) => handles.padMatIdx
+		}
+		let nid = match scene.AddNode(dv.label, render3d.NodeId.Invalid()) {
+			.Ok(id) => id
+			.Err(_) => break
+		}
+		let mIdx = match dv.kind {
+			.BoxShape => handles.unitBoxMesh
+			.SphereShape => handles.unitSphereMesh
+			.CapsuleShape => handles.unitCapsuleMesh
+		}
+		_ = scene.AttachMesh(nid, mIdx, dmIdx)
+		handles.dynNodes.Push(nid)
+		handles.dynMatCount = handles.dynNodes.Len() as I32
+	}
+
+	var i: I64 = 0
+	for i < phys.dynamics.Len() && i < handles.dynNodes.Len() {
+		let dv = phys.dynamics[i]
+		match phys.world.GetBody(dv.bodyId) {
+			.Some(b) => {
+				let scl = match dv.kind {
+					.BoxShape => vecmath.Vec3.New(dv.sizeA, dv.sizeB, dv.sizeC)
+					.SphereShape => vecmath.Vec3.New(dv.sizeA, dv.sizeA, dv.sizeA)
+					.CapsuleShape => vecmath.Vec3.New(dv.sizeA, dv.sizeB + dv.sizeA * 0.5, dv.sizeA)
+				}
+				_ = scene.SetTransform(
+					handles.dynNodes[i],
+					render3d.Transform3d{ position: b.position; rotation: b.rotation; scale: scl }
+				)
+			}
+			.None => {}
+		}
+		i += 1
+	}
+	scene.UpdateTransforms()
+}
+
+fun MinF64Val(a: F64, b: F64) -> F64 {
+	if a < b { a } else { b }
+}
+
+fun MaxF64Val(a: F64, b: F64) -> F64 {
+	if a > b { a } else { b }
+}
+
+fun TransformSphere(s: vecmath.BoundingSphere, m: vecmath.Mat4) -> vecmath.BoundingSphere {
+	let c = m.TransformPoint3(s.center)
+	let sx = vecmath.Vec3.New(m.m[0], m.m[1], m.m[2]).Len()
+	let sy = vecmath.Vec3.New(m.m[4], m.m[5], m.m[6]).Len()
+	let sz = vecmath.Vec3.New(m.m[8], m.m[9], m.m[10]).Len()
+	let maxS = MaxF64Val(sx, MaxF64Val(sy, sz))
+	vecmath.BoundingSphere.New(c, s.radius * maxS)
+}
+
+fun TransformAabb(b: vecmath.Aabb3, m: vecmath.Mat4) -> vecmath.Aabb3 {
+	let mn = b.min
+	let mx = b.max
+	var lo = m.TransformPoint3(vecmath.Vec3.New(mn.x, mn.y, mn.z))
+	var hi = lo
+	let pts: Array[vecmath.Vec3, 7] = [
+		vecmath.Vec3.New(mx.x, mn.y, mn.z),
+		vecmath.Vec3.New(mn.x, mx.y, mn.z),
+		vecmath.Vec3.New(mx.x, mx.y, mn.z),
+		vecmath.Vec3.New(mn.x, mn.y, mx.z),
+		vecmath.Vec3.New(mx.x, mn.y, mx.z),
+		vecmath.Vec3.New(mn.x, mx.y, mx.z),
+		vecmath.Vec3.New(mx.x, mx.y, mx.z)
+	]
+	var i: I64 = 0
+	for i < 7 {
+		let p = m.TransformPoint3(pts[i])
+		lo = vecmath.Vec3.New(MinF64Val(lo.x, p.x), MinF64Val(lo.y, p.y), MinF64Val(lo.z, p.z))
+		hi = vecmath.Vec3.New(MaxF64Val(hi.x, p.x), MaxF64Val(hi.y, p.y), MaxF64Val(hi.z, p.z))
+		i += 1
+	}
+	vecmath.Aabb3.New(lo, hi)
+}
+
+/// Computes `Frustum3` culling telemetry (`submittedTris`, `visibleTris`, `culledNodes`, `totalNodes`, `cullRatioPct`).
+pub fun ComputeFrustumStats(scene: render3d.Scene3d, camera: render3d.Camera3d) -> struct(I64, I64, I64, I64, F64) {
+	let frustum = camera.FrustumZO()
+	var totalNodes: I64 = 0
+	var culledNodes: I64 = 0
+	var submittedTris: I64 = 0
+	var visibleTris: I64 = 0
+	var i: I64 = 0
+	for i < scene.nodes.Len() {
+		let n = scene.nodes[i]
+		if n.alive && n.visible && n.meshIndex >= 0 && n.meshIndex as I64 < scene.meshes.Len() {
+			let mesh = scene.meshes[n.meshIndex as I64]
+			let tris = mesh.TriangleCount()
+			totalNodes += 1
+			submittedTris += tris
+			let worldSphere = TransformSphere(mesh.sphere, n.worldMatrix)
+			if frustum.IntersectsSphere(worldSphere) {
+				visibleTris += tris
+			} else {
+				culledNodes += 1
+			}
+		}
+		i += 1
+	}
+	let ratio = if totalNodes > 0 {
+		culledNodes as F64 * 100.0 / totalNodes as F64
+	} else {
+		0.0
+	}
+	.(submittedTris, visibleTris, culledNodes, totalNodes, ratio)
+}
+
+/// Projects wireframe debug edges (for `Unlit+Wireframe` or selected BVH/body bounds highlight).
+pub fun BuildOverlayEdges(
+	scene: render3d.Scene3d,
+	camera: render3d.Camera3d,
+	handles: SceneHandles,
+	wireframe: Bool,
+	showBvhBounds: Bool,
+	selectedNode: render3d.NodeId,
+	vpW: I64,
+	vpH: I64
+) -> List[ScreenEdge2d] {
+	var edges: List[ScreenEdge2d] = []
+	let vp = camera.ViewProjMatrixZO()
+	let fw = vpW as F64
+	let fh = vpH as F64
+
+	if wireframe {
+		var i: I64 = 0
+		for i < scene.nodes.Len() {
+			let n = scene.nodes[i]
+			if n.alive && n.visible && n.meshIndex >= 0 && n.meshIndex as I64 < scene.meshes.Len() {
+				let mesh = scene.meshes[n.meshIndex as I64]
+				let isTerrain = n.name == "terrain"
+				let col = if isTerrain {
+					COLOR_PRIMARY_CYAN
+				} else {
+					COLOR_ACCENT_GLOW
+				}
+				let cap = if isTerrain { 320 } else { 140 }
+				AppendMeshWireEdges(vp, n.worldMatrix, mesh, fw, fh, col, cap, var edges)
+			}
+			i += 1
+		}
+	}
+
+	if showBvhBounds {
+		var i: I64 = 0
+		for i < handles.dynNodes.Len() {
+			let nid = handles.dynNodes[i]
+			if nid.IsValid() && nid.index as I64 < scene.nodes.Len() {
+				let n = scene.nodes[nid.index as I64]
+				if n.meshIndex >= 0 && n.meshIndex as I64 < scene.meshes.Len() {
+					let mesh = scene.meshes[n.meshIndex as I64]
+					let wb = TransformAabb(mesh.bounds, n.worldMatrix)
+					let isSel = selectedNode.IsValid() && selectedNode.Equals(nid)
+					let c = if isSel {
+						COLOR_PRIMARY_CYAN
+					} else {
+						COLOR_MAGENTA_BOUNDS
+					}
+					AppendAabbWireEdges(vp, wb, fw, fh, c, var edges)
+				}
+			}
+			i += 1
+		}
+	} else if selectedNode.IsValid() && selectedNode.index as I64 < scene.nodes.Len() {
+		let n = scene.nodes[selectedNode.index as I64]
+		if n.meshIndex >= 0 && n.meshIndex as I64 < scene.meshes.Len() {
+			let mesh = scene.meshes[n.meshIndex as I64]
+			let wb = TransformAabb(mesh.bounds, n.worldMatrix)
+			AppendAabbWireEdges(vp, wb, fw, fh, COLOR_PRIMARY_CYAN, var edges)
+		}
+	}
+	edges
+}

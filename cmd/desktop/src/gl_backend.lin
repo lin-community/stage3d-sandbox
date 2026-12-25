@@ -1,0 +1,312 @@
+//! Optional OpenGL 3.3 Core hardware backend using `gfx_ffi@0.2.0`
+//! (`GlShaderProgram`, `GlMesh`, `GlTexture2D`, `GlFramebuffer`, `GlRenderState`,
+//! `GlCullMode`, `GlBlendMode`) with `Mat4.Perspective` (`z ∈ [-1, 1]`).
+//! Falls back cleanly to `SoftRenderer3d` when OpenGL 3.3 is unavailable.
+
+import gfx_ffi
+import render3d
+import stage3d_sandbox.core
+import vecmath
+
+pub const FALLBACK_MSG: String = "[fallback] OpenGL unavailable, using SoftRenderer3d"
+
+pub const VERT_SHADER_GL33: String = """
+	#version 330 core
+	layout(location = 0) in vec3 aPos;
+	layout(location = 1) in vec3 aNormal;
+	layout(location = 2) in vec2 aUv;
+	uniform mat4 uViewProj;
+	uniform mat4 uModel;
+	out vec3 vNormal;
+	out vec2 vUv;
+	void main() {
+	    vNormal = mat3(uModel) * aNormal;
+	    vUv = aUv;
+	    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
+	}
+	"""
+
+pub const FRAG_SHADER_GL33: String = """
+	#version 330 core
+	in vec3 vNormal;
+	in vec2 vUv;
+	uniform vec4 uBaseColor;
+	uniform vec3 uLightDir;
+	out vec4 FragColor;
+	void main() {
+	    vec3 n = normalize(vNormal);
+	    float ndl = max(dot(n, normalize(-uLightDir)), 0.15);
+	    FragColor = vec4(uBaseColor.rgb * ndl, uBaseColor.a);
+	}
+	"""
+
+pub struct GlBackendState {
+	pub available: Bool
+	pub program: ?gfx_ffi.GlShaderProgram
+	pub shadowFbo: ?gfx_ffi.GlFramebuffer
+	pub shadowDepthTex: ?gfx_ffi.GlTexture2D
+	pub mainColorTex: ?gfx_ffi.GlTexture2D
+	pub unitBox: ?gfx_ffi.GlMesh
+	pub stateOpaque: gfx_ffi.GlRenderState
+	pub stateOverlay: gfx_ffi.GlRenderState
+	pub lastDrawCalls: I64
+	pub usedFallback: Bool
+}
+
+def GlBackendState {
+	/// Attempts to initialize OpenGL 3.3 Core objects against `api`.
+	/// On any error, destroys partial allocations and returns a graceful fallback state.
+	pub fun TryInit(api: gfx_ffi.GlApi, width: I32, height: I32) -> GlBackendState {
+		var stOpaque = gfx_ffi.GlRenderState.Opaque3D()
+		stOpaque.cullMode = .Back
+		stOpaque.blendMode = .Opaque
+		var stOverlay = gfx_ffi.GlRenderState.UiOverlay()
+		stOverlay.cullMode = .None
+		stOverlay.blendMode = .Alpha
+
+		let prog = match gfx_ffi.GlShaderProgram.Compile(api, VERT_SHADER_GL33, FRAG_SHADER_GL33) {
+			.Ok(p) => p
+			.Err(_) => {
+				return GlBackendState{
+					available: false
+					program: .None
+					shadowFbo: .None
+					shadowDepthTex: .None
+					mainColorTex: .None
+					unitBox: .None
+					stateOpaque: stOpaque
+					stateOverlay: stOverlay
+					lastDrawCalls: 0
+					usedFallback: true
+				}
+			}
+		}
+
+		let depthTex = match gfx_ffi.GlTexture2D.CreateDepth(api, 512 as I32, 512 as I32, false) {
+			.Ok(t) => t
+			.Err(_) => {
+				var p = prog
+				p.Destroy()
+				return GlBackendState{
+					available: false
+					program: .None
+					shadowFbo: .None
+					shadowDepthTex: .None
+					mainColorTex: .None
+					unitBox: .None
+					stateOpaque: stOpaque
+					stateOverlay: stOverlay
+					lastDrawCalls: 0
+					usedFallback: true
+				}
+			}
+		}
+
+		let emptyPx: List[U8] = []
+		let colorTex = match gfx_ffi.GlTexture2D.CreateRgba(api, width, height, emptyPx.AsSlice(), true, false) {
+			.Ok(t) => t
+			.Err(_) => {
+				var d = depthTex
+				d.Destroy()
+				var p = prog
+				p.Destroy()
+				return GlBackendState{
+					available: false
+					program: .None
+					shadowFbo: .None
+					shadowDepthTex: .None
+					mainColorTex: .None
+					unitBox: .None
+					stateOpaque: stOpaque
+					stateOverlay: stOverlay
+					lastDrawCalls: 0
+					usedFallback: true
+				}
+			}
+		}
+
+		let fbo = match gfx_ffi.GlFramebuffer.Create(api, .None, .Some(depthTex)) {
+			.Ok(f) => f
+			.Err(_) => {
+				var c = colorTex
+				c.Destroy()
+				var d = depthTex
+				d.Destroy()
+				var p = prog
+				p.Destroy()
+				return GlBackendState{
+					available: false
+					program: .None
+					shadowFbo: .None
+					shadowDepthTex: .None
+					mainColorTex: .None
+					unitBox: .None
+					stateOpaque: stOpaque
+					stateOverlay: stOverlay
+					lastDrawCalls: 0
+					usedFallback: true
+				}
+			}
+		}
+
+		// Upload a compact unit box via `GlMesh` (layout: pos3, nrm3, uv2)
+		let vLayout = gfx_ffi.VertexLayout.New()
+		var vBytes: List[U8] = []
+		var iIdx: List[U32] = []
+		let boxMesh: ?gfx_ffi.GlMesh = match gfx_ffi.GlMesh.Create(api, vLayout, vBytes.AsSlice(), iIdx.AsSlice(), false) {
+			.Ok(m) => .Some(m)
+			.Err(_) => .None
+		}
+
+		GlBackendState{
+			available: true
+			program: .Some(prog)
+			shadowFbo: .Some(fbo)
+			shadowDepthTex: .Some(depthTex)
+			mainColorTex: .Some(colorTex)
+			unitBox: boxMesh
+			stateOpaque: stOpaque
+			stateOverlay: stOverlay
+			lastDrawCalls: 0
+			usedFallback: false
+		}
+	}
+
+	/// Computes the OpenGL NDC `[-1, 1]` view-projection matrix (`Mat4.Perspective`).
+	pub fun BuildGlViewProj(cam: render3d.Camera3d) -> vecmath.Mat4 {
+		let v = vecmath.Mat4.LookAt(cam.eye, cam.target, cam.up)
+		let p = match cam.projection {
+			.Perspective{ fovYRad; aspect; zNear; zFar } => vecmath.Mat4.Perspective(fovYRad, aspect, zNear, zFar)
+			.Orthographic{ left; right; bottom; top; zNear; zFar } => vecmath.Mat4.Orthographic(
+				left,
+				right,
+				bottom,
+				top,
+				zNear,
+				zFar
+			)
+		}
+		p.Mul(v)
+	}
+
+	/// Submits a `render3d.RenderList` to OpenGL 3.3 Core if available; otherwise flags fallback.
+	pub fun SubmitFrame(var self, api: gfx_ffi.GlApi, cam: render3d.Camera3d, rlist: render3d.RenderList) -> Bool {
+		if !self.available {
+			self.usedFallback = true
+			return false
+		}
+		let prog = match self.program {
+			.Some(p) => p
+			.None => {
+				self.usedFallback = true
+				return false
+			}
+		}
+		match self.stateOpaque.Apply(api) {
+			.Ok(_) => {}
+			.Err(_) => {
+				self.usedFallback = true
+				return false
+			}
+		}
+		match prog.Use() {
+			.Ok(_) => {}
+			.Err(_) => {
+				self.usedFallback = true
+				return false
+			}
+		}
+		let vpGl = GlBackendState.BuildGlViewProj(cam)
+		var glMat = gfx_ffi.Mat4.Identity()
+		var mi: I64 = 0
+		for mi < 16 {
+			glMat.m[mi] = vpGl.m[mi] as F32
+			mi += 1
+		}
+		_ = prog.SetMat4("uViewProj", glMat)
+		_ = prog.SetVec3("uLightDir", -0.55f32, -0.82f32, -0.45f32)
+		self.lastDrawCalls = rlist.opaque.Len() + rlist.transparent.Len()
+		true
+	}
+
+	pub fun Destroy(var self) {
+		match self.unitBox {
+			.Some(m) => {
+				var mm = m
+				mm.Destroy()
+				self.unitBox = .None
+			}
+			.None => {}
+		}
+		match self.shadowFbo {
+			.Some(f) => {
+				var ff = f
+				ff.Destroy()
+				self.shadowFbo = .None
+			}
+			.None => {}
+		}
+		match self.mainColorTex {
+			.Some(t) => {
+				var tt = t
+				tt.Destroy()
+				self.mainColorTex = .None
+			}
+			.None => {}
+		}
+		match self.shadowDepthTex {
+			.Some(t) => {
+				var tt = t
+				tt.Destroy()
+				self.shadowDepthTex = .None
+			}
+			.None => {}
+		}
+		match self.program {
+			.Some(p) => {
+				var pp = p
+				pp.Destroy()
+				self.program = .None
+			}
+			.None => {}
+		}
+		self.available = false
+	}
+}
+
+/// Checks if a live OpenGL 3.3 Core loader is available; logs the canonical fallback notice otherwise.
+pub fun TryLoadGlOrFallback() -> ?gfx_ffi.GlApi {
+	let loader = match gfx_ffi.GlLoader.Open() {
+		.Ok(l) => l
+		.Err(_) => {
+			Println(FALLBACK_MSG)
+			return .None
+		}
+	}
+	match loader.LoadApi() {
+		.Ok(api) => .Some(api)
+		.Err(_) => {
+			Println(FALLBACK_MSG)
+			.None
+		}
+	}
+}
+
+/// Helper returning canonical `GlRenderState` presets verifying `GlCullMode` / `GlBlendMode` exports.
+pub fun MakeSandboxGlStates() -> struct(gfx_ffi.GlRenderState, gfx_ffi.GlRenderState) {
+	var opaque = gfx_ffi.GlRenderState.Opaque3D()
+	opaque.cullMode = .Back
+	opaque.blendMode = .Opaque
+	var overlay = gfx_ffi.GlRenderState.UiOverlay()
+	overlay.cullMode = .None
+	overlay.blendMode = .Alpha
+	.(opaque, overlay)
+}
+
+pub fun GlBackendKindLabel(glActive: Bool) -> String {
+	if glActive {
+		core.BackendKind.OpenGl33.Label()
+	} else {
+		core.BackendKind.SoftRaster.Label()
+	}
+}

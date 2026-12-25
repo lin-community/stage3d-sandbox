@@ -1,0 +1,6 @@
+.lin/
+out/
+web/site/build/
+*.bin
+*.tmp
+.DS_Store

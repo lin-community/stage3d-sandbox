@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stage3D Sandbox · Lin Wave 3</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>Stage3D Sandbox</strong>
+      <span class="muted">Lin 0.21.3 · Pure SoftRaster3d WASM</span>
+    </div>
+    <div class="badges">
+      <span class="badge ok" id="badge-backend">SoftRaster</span>
+      <span class="badge planned" id="badge-webgpu">WebGPU (Planned)</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel">
+      <h3>着色模式</h3>
+      <div class="btn-row">
+        <button data-mode="0">Unlit</button>
+        <button data-mode="1">BlinnPhong</button>
+        <button data-mode="2" class="active">PbrLite</button>
+      </div>
+      <h3>显示选项</h3>
+      <label class="chk"><input type="checkbox" id="opt-wire" /> 线框模式</label>
+      <label class="chk"><input type="checkbox" id="opt-shadow" checked /> 阴影贴图</label>
+      <label class="chk"><input type="checkbox" id="opt-bvh" /> BVH 包围盒</label>
+      <label class="chk"><input type="checkbox" id="opt-anim" checked /> 骨骼动画</label>
+      <h3>物理交互</h3>
+      <div class="btn-col">
+        <button id="btn-throw" class="primary">发射测试球</button>
+        <button id="btn-reset-phys">重置物理堆叠</button>
+        <button id="btn-reset-cam">重置视角</button>
+      </div>
+      <h3>遥测数据</h3>
+      <dl class="metrics">
+        <dt>FPS</dt><dd id="m-fps">--</dd>
+        <dt>Step</dt><dd id="m-step">0</dd>
+        <dt>Cull %</dt><dd id="m-cull">0%</dd>
+        <dt>Hash64</dt><dd id="m-hash" class="mono">--</dd>
+      </dl>
+      <p class="hint">左键拖拽旋转 · 滚轮缩放 · Shift+单击发射球体</p>
+    </aside>
+
+    <section class="viewport">
+      <canvas id="stage" width="640" height="360"></canvas>
+    </section>
+  </main>
+
+  <script type="module" src="./host.mjs"></script>
+</body>
+</html>

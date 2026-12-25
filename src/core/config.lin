@@ -1,0 +1,157 @@
+//! Unified MidnightDark / Lin Cyan Editorial design tokens, constants, and shared state structs.
+//! Pure Lin (`src/core`).
+
+import draw2d
+
+// --- Logical resolutions & fixed simulation timing ---
+pub const SOFT_WIDTH: I64 = 640
+pub const SOFT_HEIGHT: I64 = 360
+pub const GL_WIDTH: I64 = 1280
+pub const GL_HEIGHT: I64 = 720
+pub const HUD_PANEL_WIDTH: I64 = 240
+pub const FIXED_DT_SEC: F64 = 1.0 / 60.0
+pub const TERRAIN_GRID: I64 = 48
+pub const TERRAIN_SPAN: F64 = 28.0
+pub const PAD_RADIUS: F64 = 4.5
+pub const THROW_STEP_INDEX: U64 = 60u64
+pub const THROW_SPEED: F64 = 18.0
+pub const TERRAIN_SEED: U64 = 0x3D5A20260001u64
+pub const PHYSICS_TARGET_STEP: U64 = 180u64
+
+// --- MidnightDark / Lin Cyan Editorial tokens (`RGBA8888`, straight alpha) ---
+pub const COLOR_BG_VOID: U32 = 0x0B1220FFu32
+pub const COLOR_SURFACE_PANEL: U32 = 0x0F172AE0u32
+pub const COLOR_SURFACE_SOLID: U32 = 0x0F172AFFu32
+pub const COLOR_BORDER_GRID: U32 = 0x1E293BFFu32
+pub const COLOR_PRIMARY_CYAN: U32 = 0x38BDF8FFu32
+pub const COLOR_ACCENT_GLOW: U32 = 0x22D3EEFFu32
+pub const COLOR_TEXT_PRIMARY: U32 = 0xF1F5F9FFu32
+pub const COLOR_TEXT_MUTED: U32 = 0x94A3B8FFu32
+pub const COLOR_HEALTHY: U32 = 0x34D399FFu32
+pub const COLOR_WARN: U32 = 0xFBBF24FFu32
+pub const COLOR_DANGER: U32 = 0xFB7185FFu32
+pub const COLOR_MAGENTA_BOUNDS: U32 = 0xF472B6FFu32
+pub const COLOR_VIOLET_BONE: U32 = 0xA78BFAFFu32
+
+/// Shading pipeline mode exposed in the HUD control panel and `CMD_STREAM_V1`.
+pub enum ShadingMode {
+	Unlit
+	BlinnPhong
+	PbrLite
+}
+
+def ShadingMode {
+	pub fun ToTag(self) -> U8 {
+		match self {
+			.Unlit => 0u8
+			.BlinnPhong => 1u8
+			.PbrLite => 2u8
+		}
+	}
+
+	pub fun FromTag(tag: U8) -> ShadingMode {
+		match tag {
+			0u8 => .Unlit
+			1u8 => .BlinnPhong
+			_ => .PbrLite
+		}
+	}
+
+	pub fun Label(self) -> String {
+		match self {
+			.Unlit => "Unlit"
+			.BlinnPhong => "BlinnPhong"
+			.PbrLite => "PbrLite"
+		}
+	}
+}
+
+/// Active rendering backend selector.
+pub enum BackendKind {
+	SoftRaster
+	OpenGl33
+	WebGpuPlanned
+}
+
+def BackendKind {
+	pub fun Label(self) -> String {
+		match self {
+			.SoftRaster => "SoftRaster"
+			.OpenGl33 => "OpenGL 3.3"
+			.WebGpuPlanned => "WebGPU (Planned)"
+		}
+	}
+}
+
+/// A 2D projected wireframe line segment in screen pixel coordinates.
+pub struct ScreenEdge2d {
+	pub x0: I64
+	pub y0: I64
+	pub x1: I64
+	pub y1: I64
+	pub color: U32
+}
+
+/// Real-time diagnostic metrics displayed in the 240px left control panel.
+pub struct SandboxTelemetry {
+	pub fps: F64 = 60.0
+	pub frameMs: F64 = 0.0
+	pub submittedTris: I64 = 0
+	pub visibleTris: I64 = 0
+	pub culledNodes: I64 = 0
+	pub totalNodes: I64 = 0
+	pub cullRatioPct: F64 = 0.0
+	pub activeBodies: I64 = 0
+	pub sleepingBodies: I64 = 0
+	pub stepCount: U64 = 0u64
+	pub physicsHash64: U64 = 0u64
+	pub lastPickBodyId: I32 = -1 as I32
+	pub lastPickMaterial: String = "none"
+	pub lastPickHit: Bool = false
+}
+
+/// Pure-Lin structured error type for `stage3d-sandbox` core modules.
+pub enum SandboxErrorKind {
+	InvalidAsset
+	InvalidCommand
+	LimitExceeded
+	BackendFailure
+	PhysicsFailure
+	RenderFailure
+}
+
+pub struct SandboxError {
+	pub kind: SandboxErrorKind
+	pub message: String
+}
+
+def SandboxError {
+	pub fun New(kind: SandboxErrorKind, message: String) -> SandboxError {
+		SandboxError{ kind: kind; message: message }
+	}
+
+	pub fun ToString(self) -> String {
+		let tag = match self.kind {
+			.InvalidAsset => "InvalidAsset"
+			.InvalidCommand => "InvalidCommand"
+			.LimitExceeded => "LimitExceeded"
+			.BackendFailure => "BackendFailure"
+			.PhysicsFailure => "PhysicsFailure"
+			.RenderFailure => "RenderFailure"
+		}
+		tag + ": " + self.message
+	}
+}
+
+/// Helper converting `RGBA8888` `U32` into linear normalized `Vec3` bytes (0..=1).
+pub fun RgbaChannelR(c: U32) -> F32 {
+	draw2d.RgbaToR(c) as F32 / 255.0f32
+}
+
+pub fun RgbaChannelG(c: U32) -> F32 {
+	draw2d.RgbaToG(c) as F32 / 255.0f32
+}
+
+pub fun RgbaChannelB(c: U32) -> F32 {
+	draw2d.RgbaToB(c) as F32 / 255.0f32
+}

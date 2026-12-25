@@ -1,0 +1,100 @@
+//! Representative `@Bench` suite for `stage3d-sandbox` (with `b.Keep` anti-DCE).
+//! NOTE: Do NOT execute during parallel wave coding; run serially on idle host.
+
+@file:When(BuildTarget.IS_TEST)
+
+import render3d
+import stage3d_sandbox.core
+import std.testing
+
+struct TerrainBenchBox {
+	i: I64
+}
+
+struct SkinBenchBox {
+	rig: core.MechRigState
+	t: F64
+}
+
+struct PhysicsBenchBox {
+	sb: core.Stage3dSandbox
+}
+
+struct RenderBenchBox {
+	sb: core.Stage3dSandbox
+	renderer: render3d.SoftRenderer3d
+	px: List[U32]
+}
+
+@Bench
+fun BenchTerrainGen48x48(b: ^testing.Bench) {
+	let st = box TerrainBenchBox{ i: 0 }
+	b.Iter(() => {
+		let td = core.BuildProceduralTerrain(
+			core.TERRAIN_GRID,
+			core.TERRAIN_SPAN,
+			core.PAD_RADIUS,
+			core.TERRAIN_SEED + st.i as U64
+		)
+		b.Keep(td.mesh.TriangleCount())
+		st.i += 1
+	})
+}
+
+@Bench
+fun BenchMechSkinningEval(b: ^testing.Bench) {
+	let st = box SkinBenchBox{ rig: core.MechRigState.Load(MechGlbBytes()); t: 0.0 }
+	b.Iter(() => {
+		_ = st.rig.SampleAndSkin(st.t)
+		b.Keep(st.rig.deformedPositions[0])
+		st.t += 0.0166667
+	})
+}
+
+@Bench
+fun BenchPhysicsStepTower(b: ^testing.Bench) {
+	let sb = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(_) => return
+	}
+	let st = box PhysicsBenchBox{ sb: sb }
+	b.Iter(() => {
+		_ = st.sb.phys.Step(core.FIXED_DT_SEC)
+		b.Keep(st.sb.phys.world.stepCount)
+	})
+}
+
+@Bench
+fun BenchSoftRender640x360PbrLite(b: ^testing.Bench) {
+	let sb = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(_) => return
+	}
+	let renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: core.SOFT_WIDTH
+		height: core.SOFT_HEIGHT
+		enableShadows: true
+		shadowMapSize: 512
+	}) {
+		.Ok(r) => r
+		.Err(_) => return
+	}
+	var px: List[U32] = List[U32].WithCapacity(core.SOFT_WIDTH * core.SOFT_HEIGHT)
+	var k: I64 = 0
+	for k < core.SOFT_WIDTH * core.SOFT_HEIGHT {
+		px.Push(core.COLOR_BG_VOID)
+		k += 1
+	}
+	let st = box RenderBenchBox{ sb: sb; renderer: renderer; px: px }
+	b.Iter(() => {
+		_ = RenderSoftSceneInto(
+			var st.renderer,
+			var st.sb.scene,
+			st.sb.camera,
+			var st.px,
+			core.SOFT_WIDTH,
+			core.SOFT_HEIGHT
+		)
+		b.Keep(st.px[core.SOFT_WIDTH * core.SOFT_HEIGHT / 2])
+	})
+}

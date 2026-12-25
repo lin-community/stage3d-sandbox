@@ -1,0 +1,115 @@
+//! Optional native desktop host for `stage3d-sandbox`.
+//! Uses `window@0.1.0` for cross-platform windowing/input/present and `gfx_ffi@0.2.0`
+//! when `--backend gl` is requested (gracefully falling back to `SoftRenderer3d`).
+
+import input
+import render3d
+import stage3d_sandbox
+import stage3d_sandbox.core
+import std.os
+import window
+
+fun WantsGlBackend(args: List[String]) -> Bool {
+	var i: I64 = 0
+	for i + 1 < args.Len() {
+		if args[i] == "--backend" && args[i + 1] == "gl" {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+pub fun Main() -> I64 {
+	let args = os.Args()
+	let useGl = WantsGlBackend(args)
+	let cfg = window.WindowConfig{
+		title: "Stage3D Sandbox (Lin Wave 3)"
+		width: core.GL_WIDTH as I32
+		height: core.GL_HEIGHT as I32
+		enableGlContext: useGl
+	}
+	var win = match window.Window.Open(cfg) {
+		.Ok(w) => w
+		.Err(e) => {
+			Println("[fallback] Native window unavailable (" + e.ToString() + "), exiting cleanly.")
+			return 0
+		}
+	}
+	defer win.Close()
+
+	var glActive = false
+	if useGl {
+		match TryLoadGlOrFallback() {
+			.Some(_) => {
+				glActive = true
+			}
+			.None => {
+				glActive = false
+			}
+		}
+	}
+	Println("stage3d-sandbox desktop started; backend=" + GlBackendKindLabel(glActive))
+
+	let sw = core.SOFT_WIDTH
+	let sh = core.SOFT_HEIGHT
+	var sb = match core.Stage3dSandbox.New(stage3d_sandbox.MechGlbBytes(), sw, sh) {
+		.Ok(s) => s
+		.Err(e) => {
+			Println("sandbox init failed: " + e.ToString())
+			return 1
+		}
+	}
+	var renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: sw
+		height: sh
+		enableShadows: true
+		shadowMapSize: 256
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			Println("renderer init failed: " + e.ToString())
+			return 1
+		}
+	}
+	var pixels: List[U32] = List[U32].WithCapacity(sw * sh)
+	var pi: I64 = 0
+	for pi < sw * sh {
+		pixels.Push(core.COLOR_BG_VOID)
+		pi += 1
+	}
+
+	var running = true
+	for running && !win.IsClosed() {
+		match win.PollEvents() {
+			.Ok(evs) => {
+				var ei: I64 = 0
+				for ei < evs.Len() {
+					match evs[ei] {
+						.CloseRequested => {
+							running = false
+						}
+						.KeyDown{ key; repeat: _ } => {
+							if key == .Escape {
+								running = false
+							}
+						}
+						.MouseMove{ x: _; y: _ } => {}
+						.MouseWheel{ deltaX: _; deltaY } => {
+							sb.controls.OnZoom(deltaY)
+						}
+						_ => {}
+					}
+					ei += 1
+				}
+			}
+			.Err(_) => {
+				running = false
+			}
+		}
+		_ = sb.Step(core.FIXED_DT_SEC)
+		_ = stage3d_sandbox.RenderSoftSceneInto(var renderer, var sb.scene, sb.camera, var pixels, sw, sh)
+		_ = win.PresentRgbaU32(pixels.AsSlice(), sw as I32, sh as I32)
+	}
+	0
+}

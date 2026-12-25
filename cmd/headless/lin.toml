@@ -1,0 +1,14 @@
+[package]
+name = "stage3d-sandbox-headless"
+version = "0.1.0"
+lin = ">=0.21.3"
+entry = "src"
+description = "Headless golden PNG generator, step-180 physics hash verifier, and 120-frame timing CLI for stage3d-sandbox."
+description_zh = "stage3d-sandbox 无头离屏黄金 PNG 生成器、第 180 步物理哈希校验与 120 帧耗时测量工具。"
+license = "Apache-2.0"
+
+[dependencies]
+"lin-community/image" = ">=0.2.3"
+"lin-community/draw2d" = ">=0.2.2"
+"lin-community/render3d" = ">=0.1.2"
+stage3d_sandbox = { path = "../.." }
