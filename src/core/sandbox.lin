@@ -305,7 +305,7 @@ def Stage3dSandbox {
 			self.showBvhBounds,
 			self.selectedNode,
 			self.width,
-			self.height
+			self.height,
 		)
 	}
 

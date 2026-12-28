@@ -23,7 +23,7 @@ pub fun ImportGltfRigMeshAndTex(asset: gltf.GltfAsset) -> ?struct(render3d.Mesh3
 		CopyListF32(prim.normals),
 		CopyListF32(prim.texCoords),
 		CopyListU32(prim.indices),
-		limits
+		limits,
 	) {
 		.Ok(m) => m
 		.Err(_) => return .None

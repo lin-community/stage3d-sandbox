@@ -135,7 +135,7 @@ def MechRigState {
 			self.weights.AsSlice(),
 			self.jointMats.AsSlice(),
 			var self.deformedPositions,
-			var self.deformedNormals
+			var self.deformedNormals,
 		) {
 			.Ok(_) => .Ok(.())
 			.Err(e) => .Err(SandboxError.New(.RenderFailure, e.ToString()))
@@ -178,7 +178,7 @@ def MechRigState {
 			CopyListF32(self.deformedNormals),
 			CopyListF32(self.uvs),
 			CopyListU32(self.indices),
-			limits
+			limits,
 		) {
 			.Ok(m) => {
 				var mm = m

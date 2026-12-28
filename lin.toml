@@ -1,7 +1,7 @@
 [package]
 name = "stage3d-sandbox"
 version = "0.1.0"
-lin = ">=0.21.3"
+lin = ">=0.22.0"
 entry = "src"
 description = "Wave 3 3D lighting, glTF skeletal animation, procedural terrain, and rigid-body physics sandbox uniting 10 pure-Lin packages with WASM and optional OpenGL 3.3 Core desktop shell."
 description_zh = "Wave 3 3D 光影、glTF 骨骼动画、程序化地形与刚体物理沙盒：串联 10 个纯 Lin 包，支持无头黄金图回归、浏览器 WASM 与可选原生 OpenGL 3.3 Core 桌面壳。"

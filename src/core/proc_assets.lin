@@ -70,7 +70,7 @@ fun AppendWeightedBox(
 	var uvs: List[F32],
 	var jnts: List[U16],
 	var wgts: List[F32],
-	var idxs: List[U32]
+	var idxs: List[U32],
 ) {
 	let hx = sx * 0.5f32
 	let hy = sy * 0.5f32
@@ -129,7 +129,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	AppendWeightedBox(
 		0.0f32,
@@ -144,7 +144,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	// Torso + shoulder pods (joint 1)
 	AppendWeightedBox(
@@ -160,7 +160,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	AppendWeightedBox(
 		-0.76f32,
@@ -175,7 +175,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	AppendWeightedBox(
 		0.76f32,
@@ -190,7 +190,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	// Head sensor + visor (joint 2)
 	AppendWeightedBox(
@@ -206,7 +206,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	AppendWeightedBox(
 		0.0f32,
@@ -221,7 +221,7 @@ pub fun BuildFallbackRiggedMesh() -> render3d.Mesh3d {
 		var uvs,
 		var jnts,
 		var wgts,
-		var idxs
+		var idxs,
 	)
 	let limits = render3d.Render3dLimits.Default()
 	match render3d.Mesh3d.Create("mech_fallback", pos, nrm, uvs, idxs, limits) {
@@ -245,16 +245,18 @@ pub fun SampleFallbackSkinMatrices(tSec: F64, var outMats: List[F32]) {
 	let r1 = vecmath.Mat4.FromTRS(
 		vecmath.Vec3.Zero(),
 		vecmath.Quat.FromAxisAngle(vecmath.Vec3.UnitY(), yaw),
-		vecmath.Vec3.One()
+		vecmath.Vec3.One(),
 	)
 	let m1 = vecmath.Mat4.Translate(pivot1).Mul(r1).Mul(vecmath.Mat4.Translate(pivot1.Neg()))
 	let pivot2 = vecmath.Vec3.New(0.0, 2.05, 0.0)
 	let r2 = vecmath.Mat4.FromTRS(
 		vecmath.Vec3.Zero(),
 		vecmath.Quat.FromAxisAngle(vecmath.Vec3.UnitX(), pitch),
-		vecmath.Vec3.One()
+		vecmath.Vec3.One(),
 	)
-	let m2 = m1.Mul(vecmath.Mat4.Translate(pivot2)).Mul(r2).Mul(vecmath.Mat4.Translate(pivot2.Neg()))
+	let m2 = m1.Mul(vecmath.Mat4.Translate(pivot2))
+		.Mul(r2)
+		.Mul(vecmath.Mat4.Translate(pivot2.Neg()))
 
 	outMats.Clear()
 	let mats: Array[vecmath.Mat4, 3] = [m0, m1, m2]

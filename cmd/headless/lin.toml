@@ -1,7 +1,7 @@
 [package]
 name = "stage3d-sandbox-headless"
 version = "0.1.0"
-lin = ">=0.21.3"
+lin = ">=0.22.0"
 entry = "src"
 description = "Headless golden PNG generator, step-180 physics hash verifier, and 120-frame timing CLI for stage3d-sandbox."
 description_zh = "stage3d-sandbox 无头离屏黄金 PNG 生成器、第 180 步物理哈希校验与 120 帧耗时测量工具。"

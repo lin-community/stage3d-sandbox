@@ -28,7 +28,7 @@ fun MakeBaseMaterial(
 	rgba: vecmath.Vec4,
 	texIdx: I32,
 	metallic: F32,
-	roughness: F32
+	roughness: F32,
 ) -> render3d.Material3d {
 	match mode {
 		.Unlit => .Unlit{
@@ -67,7 +67,7 @@ pub fun BuildSandboxScene(
 	terrain: TerrainData,
 	rig: MechRigState,
 	phys: PhysicsSandbox,
-	mode: ShadingMode
+	mode: ShadingMode,
 ) -> struct(render3d.Scene3d, SceneHandles) ! SandboxError {
 	var scene = render3d.Scene3d.New()
 	scene.clearColor = COLOR_BG_VOID
@@ -191,7 +191,7 @@ pub fun BuildSandboxScene(
 		vecmath.Vec3.New(-4.3, 0.28, 0.0),
 		vecmath.Vec3.New(0.16, 0.28, 4.1),
 		vecmath.Vec3.New(4.3, 0.28, 0.0),
-		vecmath.Vec3.New(0.16, 0.28, 4.1)
+		vecmath.Vec3.New(0.16, 0.28, 4.1),
 	]
 	var wi: I64 = 0
 	for wi < 4 {
@@ -259,11 +259,11 @@ pub fun ApplyShadingMode(var scene: render3d.Scene3d, handles: SceneHandles, phy
 	scene.materials.Set(handles.terrainMatIdx as I64, MakeBaseMaterial(mode, vecmath.Vec4.One(), 0, 0.08f32, 0.85f32))
 	scene.materials.Set(
 		handles.mechMatIdx as I64,
-		MakeBaseMaterial(mode, vecmath.Vec4.One(), handles.mechTexIdx, 0.45f32, 0.36f32)
+		MakeBaseMaterial(mode, vecmath.Vec4.One(), handles.mechTexIdx, 0.45f32, 0.36f32),
 	)
 	scene.materials.Set(
 		handles.padMatIdx as I64,
-		MakeBaseMaterial(mode, ColorU32ToVec4(COLOR_BORDER_GRID), -1, 0.25f32, 0.65f32)
+		MakeBaseMaterial(mode, ColorU32ToVec4(COLOR_BORDER_GRID), -1, 0.25f32, 0.65f32),
 	)
 	var i: I64 = 0
 	for i < handles.dynMatCount as I64 && i < phys.dynamics.Len() {
@@ -281,7 +281,7 @@ pub fun SyncPhysicsToScene(
 	var scene: render3d.Scene3d,
 	var handles: SceneHandles,
 	phys: PhysicsSandbox,
-	mode: ShadingMode
+	mode: ShadingMode,
 ) {
 	for handles.dynNodes.Len() < phys.dynamics.Len() {
 		let idx = handles.dynNodes.Len()
@@ -316,7 +316,7 @@ pub fun SyncPhysicsToScene(
 				}
 				_ = scene.SetTransform(
 					handles.dynNodes[i],
-					render3d.Transform3d{ position: b.position; rotation: b.rotation; scale: scl }
+					render3d.Transform3d{ position: b.position; rotation: b.rotation; scale: scl },
 				)
 			}
 			.None => {}
@@ -355,7 +355,7 @@ fun TransformAabb(b: vecmath.Aabb3, m: vecmath.Mat4) -> vecmath.Aabb3 {
 		vecmath.Vec3.New(mn.x, mn.y, mx.z),
 		vecmath.Vec3.New(mx.x, mn.y, mx.z),
 		vecmath.Vec3.New(mn.x, mx.y, mx.z),
-		vecmath.Vec3.New(mx.x, mx.y, mx.z)
+		vecmath.Vec3.New(mx.x, mx.y, mx.z),
 	]
 	var i: I64 = 0
 	for i < 7 {
@@ -408,7 +408,7 @@ pub fun BuildOverlayEdges(
 	showBvhBounds: Bool,
 	selectedNode: render3d.NodeId,
 	vpW: I64,
-	vpH: I64
+	vpH: I64,
 ) -> List[ScreenEdge2d] {
 	var edges: List[ScreenEdge2d] = []
 	let vp = camera.ViewProjMatrixZO()

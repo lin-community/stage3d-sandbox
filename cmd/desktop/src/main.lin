@@ -2,7 +2,6 @@
 //! Uses `window@0.1.0` for cross-platform windowing/input/present and `gfx_ffi@0.2.0`
 //! when `--backend gl` is requested (gracefully falling back to `SoftRenderer3d`).
 
-import input
 import render3d
 import stage3d_sandbox
 import stage3d_sandbox.core

@@ -55,7 +55,7 @@ fun AddStaticBox(
 	var w: physics3d.World3d,
 	pos: vecmath.Vec3,
 	half: vecmath.Vec3,
-	tag: I64
+	tag: I64,
 ) -> physics3d.BodyId3d ! physics3d.Physics3dError {
 	var body = physics3d.Body3d.Static(.Box{ halfExtents: half }, pos)
 	body.friction = 0.65
@@ -76,7 +76,7 @@ fun AddDynBody(
 	sizeC: F64,
 	color: U32,
 	label: String,
-	isProj: Bool
+	isProj: Bool,
 ) -> physics3d.BodyId3d ! physics3d.Physics3dError {
 	var body = physics3d.Body3d.Dynamic(collider, pos, mass)
 	body.friction = 0.52
@@ -148,7 +148,7 @@ def PhysicsSandbox {
 			vecmath.Vec3.New(-4.3, 0.35, 0.0),
 			vecmath.Vec3.New(0.2, 0.35, 4.1),
 			vecmath.Vec3.New(4.3, 0.35, 0.0),
-			vecmath.Vec3.New(0.2, 0.35, 4.1)
+			vecmath.Vec3.New(0.2, 0.35, 4.1),
 		]
 		var wi: I64 = 0
 		for wi < 4 {
@@ -173,7 +173,7 @@ def PhysicsSandbox {
 			vecmath.Vec3.New(cx + 0.95, 0.45, cz - 0.55),
 			vecmath.Vec3.New(cx - 0.40, 1.35, cz - 0.55),
 			vecmath.Vec3.New(cx + 0.50, 1.35, cz - 0.55),
-			vecmath.Vec3.New(cx + 0.05, 2.25, cz - 0.55)
+			vecmath.Vec3.New(cx + 0.05, 2.25, cz - 0.55),
 		]
 		var bi: I64 = 0
 		for bi < 6 {
@@ -194,7 +194,7 @@ def PhysicsSandbox {
 				0.42,
 				col,
 				"box_" + bi.ToString(),
-				false
+				false,
 			) {
 				.Ok(_) => {}
 				.Err(e) => return .Err(SandboxError.New(.PhysicsFailure, e.ToString()))
@@ -206,7 +206,7 @@ def PhysicsSandbox {
 		let sphCoords: Array[vecmath.Vec3, 3] = [
 			vecmath.Vec3.New(cx - 0.95, 0.42, cz + 1.15),
 			vecmath.Vec3.New(cx + 0.15, 3.05, cz - 0.50),
-			vecmath.Vec3.New(cx + 1.10, 0.42, cz + 1.05)
+			vecmath.Vec3.New(cx + 1.10, 0.42, cz + 1.05),
 		]
 		var si: I64 = 0
 		for si < 3 {
@@ -227,7 +227,7 @@ def PhysicsSandbox {
 				0.36,
 				col,
 				"sphere_" + si.ToString(),
-				false
+				false,
 			) {
 				.Ok(_) => {}
 				.Err(e) => return .Err(SandboxError.New(.PhysicsFailure, e.ToString()))
@@ -239,7 +239,7 @@ def PhysicsSandbox {
 		let capCoords: Array[vecmath.Vec3, 3] = [
 			vecmath.Vec3.New(cx - 1.35, 0.72, cz + 0.25),
 			vecmath.Vec3.New(cx + 1.45, 0.72, cz + 0.10),
-			vecmath.Vec3.New(cx + 0.05, 0.72, cz + 1.80)
+			vecmath.Vec3.New(cx + 0.05, 0.72, cz + 1.80),
 		]
 		var ci: I64 = 0
 		for ci < 3 {
@@ -260,7 +260,7 @@ def PhysicsSandbox {
 				0.24,
 				col,
 				"capsule_" + ci.ToString(),
-				false
+				false,
 			) {
 				.Ok(_) => {}
 				.Err(e) => return .Err(SandboxError.New(.PhysicsFailure, e.ToString()))
@@ -294,7 +294,7 @@ def PhysicsSandbox {
 			radius,
 			COLOR_DANGER,
 			"projectile_" + self.dynamics.Len().ToString(),
-			true
+			true,
 		) {
 			.Ok(bid) => bid
 			.Err(e) => return .Err(SandboxError.New(.PhysicsFailure, e.ToString()))

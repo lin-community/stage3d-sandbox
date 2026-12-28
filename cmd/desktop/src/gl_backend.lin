@@ -151,8 +151,8 @@ def GlBackendState {
 
 		// Upload a compact unit box via `GlMesh` (layout: pos3, nrm3, uv2)
 		let vLayout = gfx_ffi.VertexLayout.New()
-		var vBytes: List[U8] = []
-		var iIdx: List[U32] = []
+		let vBytes: List[U8] = []
+		let iIdx: List[U32] = []
 		let boxMesh: ?gfx_ffi.GlMesh = match gfx_ffi.GlMesh.Create(api, vLayout, vBytes.AsSlice(), iIdx.AsSlice(), false) {
 			.Ok(m) => .Some(m)
 			.Err(_) => .None
@@ -183,7 +183,7 @@ def GlBackendState {
 				bottom,
 				top,
 				zNear,
-				zFar
+				zFar,
 			)
 		}
 		p.Mul(v)

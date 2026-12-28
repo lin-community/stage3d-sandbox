@@ -29,26 +29,26 @@ struct RenderBenchBox {
 @Bench
 fun BenchTerrainGen48x48(b: ^testing.Bench) {
 	let st = box TerrainBenchBox{ i: 0 }
-	b.Iter(() => {
+	b.Iter { =>
 		let td = core.BuildProceduralTerrain(
 			core.TERRAIN_GRID,
 			core.TERRAIN_SPAN,
 			core.PAD_RADIUS,
-			core.TERRAIN_SEED + st.i as U64
+			core.TERRAIN_SEED + st.i as U64,
 		)
 		b.Keep(td.mesh.TriangleCount())
 		st.i += 1
-	})
+	}
 }
 
 @Bench
 fun BenchMechSkinningEval(b: ^testing.Bench) {
 	let st = box SkinBenchBox{ rig: core.MechRigState.Load(MechGlbBytes()); t: 0.0 }
-	b.Iter(() => {
+	b.Iter { =>
 		_ = st.rig.SampleAndSkin(st.t)
 		b.Keep(st.rig.deformedPositions[0])
 		st.t += 0.0166667
-	})
+	}
 }
 
 @Bench
@@ -58,10 +58,10 @@ fun BenchPhysicsStepTower(b: ^testing.Bench) {
 		.Err(_) => return
 	}
 	let st = box PhysicsBenchBox{ sb: sb }
-	b.Iter(() => {
+	b.Iter { =>
 		_ = st.sb.phys.Step(core.FIXED_DT_SEC)
 		b.Keep(st.sb.phys.world.stepCount)
-	})
+	}
 }
 
 @Bench
@@ -79,22 +79,22 @@ fun BenchSoftRender640x360PbrLite(b: ^testing.Bench) {
 		.Ok(r) => r
 		.Err(_) => return
 	}
-	var px: List[U32] = List[U32].WithCapacity(core.SOFT_WIDTH * core.SOFT_HEIGHT)
+	let px: List[U32] = List[U32].WithCapacity(core.SOFT_WIDTH * core.SOFT_HEIGHT)
 	var k: I64 = 0
 	for k < core.SOFT_WIDTH * core.SOFT_HEIGHT {
 		px.Push(core.COLOR_BG_VOID)
 		k += 1
 	}
 	let st = box RenderBenchBox{ sb: sb; renderer: renderer; px: px }
-	b.Iter(() => {
+	b.Iter { =>
 		_ = RenderSoftSceneInto(
 			var st.renderer,
 			var st.sb.scene,
 			st.sb.camera,
 			var st.px,
 			core.SOFT_WIDTH,
-			core.SOFT_HEIGHT
+			core.SOFT_HEIGHT,
 		)
 		b.Keep(st.px[core.SOFT_WIDTH * core.SOFT_HEIGHT / 2])
-	})
+	}
 }

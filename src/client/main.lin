@@ -8,7 +8,7 @@ import draw2d
 import render3d
 import stage3d_sandbox
 import stage3d_sandbox.core
-import std.alloc
+import core.alloc
 
 internal struct WasmClient {
 	internal sb: core.Stage3dSandbox

@@ -10,7 +10,6 @@
 @file:When(BuildTarget.IS_TEST)
 
 import core.math
-import gltf
 import gui
 import render3d
 import stage3d_sandbox.core
@@ -42,7 +41,7 @@ fun TestEmbeddedGlbSkinningAndFallback(t: ^testing.Test) {
 			return
 		}
 	}
-	var p0: List[F32] = List[F32].WithCapacity(rig.deformedPositions.Len())
+	let p0: List[F32] = List[F32].WithCapacity(rig.deformedPositions.Len())
 	p0.AppendSlice(rig.deformedPositions.AsSlice())
 
 	match rig.SampleAndSkin(0.5) {
@@ -274,12 +273,12 @@ fun TestHudCjkFontAndVisualContrast(t: ^testing.Test) {
 		false,
 		true,
 		.SoftRaster,
-		core.SandboxTelemetry{}
+		core.SandboxTelemetry{},
 	)
 	var surf = gui.SoftwareSurface.NewFilled(
 		core.HUD_PANEL_WIDTH,
 		core.SOFT_HEIGHT,
-		gui.Color.FromU32(core.COLOR_BG_VOID)
+		gui.Color.FromU32(core.COLOR_BG_VOID),
 	)
 	RenderGuiDrawList(var surf, res.0, var fs)
 	t.Assert(fs.totalGlyphsDrawn > 15)

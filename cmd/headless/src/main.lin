@@ -60,7 +60,7 @@ fun U64ToHex(v: U64) -> String {
 }
 
 fun PixelsToImage(pixels: Slice[U32], w: I64, h: I64) -> image.Image {
-	var raw: List[U8] = List[U8].WithCapacity(w * h * 4)
+	let raw: List[U8] = List[U8].WithCapacity(w * h * 4)
 	var i: I64 = 0
 	let n = w * h
 	for i < n {
@@ -103,7 +103,7 @@ fun VerifyPng(pixels: Slice[U32], w: I64, h: I64, goldenPath: String) -> Bool {
 			return false
 		}
 	}
-	var bytesList: List[U8] = List[U8].WithCapacity(rawBytes.Len())
+	let bytesList: List[U8] = List[U8].WithCapacity(rawBytes.Len())
 	bytesList.AppendSlice(rawBytes.AsSlice())
 	let golden = match image.DecodePng(bytesList) {
 		.Ok(img) => img
@@ -160,7 +160,7 @@ fun RenderCase(
 	w: I64,
 	h: I64,
 	outPath: String,
-	verifyOnly: Bool
+	verifyOnly: Bool,
 ) -> Bool {
 	renderer.config.enableShadows = sb.enableShadows
 	match stage3d_sandbox.RenderSoftSceneInto(var renderer, var sb.scene, sb.camera, var pixels, w, h) {
@@ -245,7 +245,7 @@ pub fun Main() -> I64 {
 			w,
 			h,
 			JoinPath(goldenDir, "hero_pbrlite_shadow.png"),
-			verifyOnly
+			verifyOnly,
 		) {
 		return 1
 	}

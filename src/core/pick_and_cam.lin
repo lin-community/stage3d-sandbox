@@ -38,7 +38,7 @@ pub fun MakeOrbitCamera(
 	yawDeg: F64,
 	pitchDeg: F64,
 	dist: F64,
-	aspect: F64
+	aspect: F64,
 ) -> struct(render3d.Camera3d, render3d.OrbitControls) {
 	let degToRad = 3.141592653589793 / 180.0
 	var ctrl = render3d.OrbitControls.New(target, dist)
@@ -112,7 +112,7 @@ pub fun AppendAabbWireEdges(
 	vpW: F64,
 	vpH: F64,
 	color: U32,
-	var out: List[ScreenEdge2d]
+	var out: List[ScreenEdge2d],
 ) {
 	let mn = box3.min
 	let mx = box3.max
@@ -124,10 +124,10 @@ pub fun AppendAabbWireEdges(
 		vecmath.Vec3.New(mn.x, mn.y, mx.z),
 		vecmath.Vec3.New(mx.x, mn.y, mx.z),
 		vecmath.Vec3.New(mx.x, mx.y, mx.z),
-		vecmath.Vec3.New(mn.x, mx.y, mx.z)
+		vecmath.Vec3.New(mn.x, mx.y, mx.z),
 	]
 	let pairs: Array[I64, 24] = [
-		0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7
+		0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7,
 	]
 	var i: I64 = 0
 	for i < 24 {
@@ -159,7 +159,7 @@ pub fun AppendMeshWireEdges(
 	vpH: F64,
 	color: U32,
 	maxTris: I64,
-	var out: List[ScreenEdge2d]
+	var out: List[ScreenEdge2d],
 ) {
 	let triCount = mesh.TriangleCount()
 	let stride = if maxTris > 0 && triCount > maxTris {

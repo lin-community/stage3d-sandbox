@@ -408,7 +408,7 @@ pub fun EncodeSceneFrameV1(
 	wireframe: Bool,
 	width: I64,
 	height: I64,
-	var enc: CmdStreamEncoder
+	var enc: CmdStreamEncoder,
 ) -> Unit ! SandboxError {
 	enc.Clear()
 	enc.BeginPass(CMD_FLAG_CLEAR_COLOR | CMD_FLAG_CLEAR_DEPTH, scene.clearColor, width as U16, height as U16)
@@ -427,7 +427,7 @@ pub fun EncodeSceneFrameV1(
 			.Directional{ direction; color; intensity; castShadow: _ } => {
 				dirLight = [
 					direction.x as F32, direction.y as F32, direction.z as F32, intensity,
-					color.x as F32, color.y as F32, color.z as F32, 1.0f32
+					color.x as F32, color.y as F32, color.z as F32, 1.0f32,
 				]
 			}
 			.Point{ position; color; intensity; range } => {

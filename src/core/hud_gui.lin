@@ -84,7 +84,7 @@ pub fun DrawHudTextToSurface(
 	y: I64,
 	text: String,
 	color: U32,
-	emPx: F64
+	emPx: F64,
 ) -> Bool {
 	let f = match state.loaded {
 		.Some(ff) => ff
@@ -144,7 +144,7 @@ pub fun DrawHudTextToSurfaceBox(
 	y: I64,
 	text: String,
 	color: U32,
-	emPx: F64
+	emPx: F64,
 ) -> Bool {
 	let f = match state.loaded {
 		.Some(ff) => ff
@@ -284,7 +284,7 @@ pub fun BuildControlPanelDrawList(
 	showBvh: Bool,
 	playAnim: Bool,
 	backend: BackendKind,
-	telem: SandboxTelemetry
+	telem: SandboxTelemetry,
 ) -> struct(gui.DrawList, HudActions) {
 	ctx.BeginFrameWithTheme(inp, MidnightDarkTheme())
 	ctx.BeginPanel("3D沙盒控制台", panelH - 16.0)
@@ -336,7 +336,7 @@ pub fun BuildControlPanelDrawList(
 	_ = ctx.LabelColored(
 		"FPS: " + (math.Round(telem.fps) as I64).ToString() + "  " +
 			(math.Round(telem.frameMs * 10.0) / 10.0).ToString() + "ms",
-		gui.Color.FromU32(COLOR_ACCENT_GLOW)
+		gui.Color.FromU32(COLOR_ACCENT_GLOW),
 	)
 	_ = ctx.MutedLabel("Tris: " + telem.visibleTris.ToString() + "/" + telem.submittedTris.ToString())
 	_ = ctx.MutedLabel("剔除率: " + (math.Round(telem.cullRatioPct) as I64).ToString() + "%")
