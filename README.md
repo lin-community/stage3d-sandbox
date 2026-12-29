@@ -1,6 +1,8 @@
 # stage3d-sandbox
 
-Wave 3 standalone 3D lighting, glTF skeletal animation, procedural terrain, and rigid-body physics sandbox built in [Lin](https://github.com/linlang-dev/lin) (`>=0.21.3`).
+English | [简体中文](README.zh-CN.md)
+
+Wave 3 standalone 3D lighting, glTF skeletal animation, procedural terrain, and rigid-body physics sandbox built in [Lin](https://github.com/linlang-dev/lin) (`>=0.22.0`).
 
 > Standalone showcase repository — **not** registered in `linlang-dev/packages`.
 
@@ -40,7 +42,7 @@ node tests/wasm_smoke.mjs
 
 ## Performance Baselines
 
-Measured on `Lin 0.21.3` (`aarch64-macos`, idle serial run, `samples=5`, `warmup=50ms`, `time=200ms`; upgraded to `lin-community/render3d@0.1.2`):
+Historical baseline measured on `Lin 0.21.3` (`aarch64-macos`, idle serial run, `samples=5`, `warmup=50ms`, `time=200ms`; upgraded to `lin-community/render3d@0.1.2`):
 
 | Benchmark / Metric | Before (`0.1.0`) | `0.1.1` | After (`0.1.2`) | Speedup vs `0.1.0` / `0.1.1` | Allocs / op | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |

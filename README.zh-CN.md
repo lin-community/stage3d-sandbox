@@ -1,6 +1,8 @@
 # stage3d-sandbox
 
-基于 [Lin](https://github.com/linlang-dev/lin)（`>=0.21.3`）构建的 Wave 3 独立 3D 光影、glTF 骨骼动画、程序化地形与刚体物理沙盒展示仓库。
+[English](README.md) | 简体中文
+
+基于 [Lin](https://github.com/linlang-dev/lin)（`>=0.22.0`）构建的 Wave 3 独立 3D 光影、glTF 骨骼动画、程序化地形与刚体物理沙盒展示仓库。
 
 > 独立 Showcase 仓库，**不**注册至 `linlang-dev/packages`。
 
@@ -40,7 +42,7 @@ node tests/wasm_smoke.mjs
 
 ## 性能基线（Performance Baselines）
 
-实测环境：`Lin 0.21.3`（`aarch64-macos`，空闲单队列串行运行，`samples=5`、`warmup=50ms`、`time=200ms`；已升级至 `lin-community/render3d@0.1.2`）：
+历史基线，实测环境：`Lin 0.21.3`（`aarch64-macos`，空闲单队列串行运行，`samples=5`、`warmup=50ms`、`time=200ms`；已升级至 `lin-community/render3d@0.1.2`）：
 
 | 基准项 / 指标 | 优化前（`0.1.0`） | `0.1.1` | 优化后（`0.1.2`） | 提速比（vs `0.1.0` / `0.1.1`） | 分配（Allocs / op） | 说明 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
