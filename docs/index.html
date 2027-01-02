@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>stage3d-sandbox 0.1.0 · Pure-Lin 3D Lighting, glTF Skinning &amp; Physics Showcase for Lin Programming Language</title>
+  <meta name="description" content="stage3d-sandbox 0.1.0 for the Lin Programming Language (Lin Lang): Wave 3 standalone 3D PBR-lite lighting, 3-bone glTF skeletal animation, procedural 48x48 terrain, and 3D rigid-body physics uniting 10 pure-Lin crates across headless golden PNGs, wasm32-none browser canvas, and isolated OpenGL 3.3 Core desktop host.">
+  <link rel="canonical" href="https://lin-community.github.io/stage3d-sandbox/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/stage3d-sandbox/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/stage3d-sandbox/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/stage3d-sandbox/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="llms.txt">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="stage3d-sandbox · Lin Programming Language">
+  <meta property="og:title" content="stage3d-sandbox 0.1.0 · Pure-Lin 3D Lighting, glTF &amp; Physics Showcase">
+  <meta property="og:description" content="10 pure-Lin crates, bit-exact Native === wasm32-none physics hash 0x330d5e48a4c2716f, 0 B/0 allocs PbrLite soft rasterizer, and isolated OpenGL 3.3 desktop shell.">
+  <meta property="og:url" content="https://lin-community.github.io/stage3d-sandbox/">
+  <meta property="og:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="stage3d-sandbox 0.1.0 · Pure-Lin 3D Showcase for Lin Lang">
+  <meta name="twitter:description" content="3D PBR-lite lighting, glTF skinning, procedural terrain, and rigid-body physics in 10 pure-Lin crates.">
+  <meta name="twitter:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "stage3d-sandbox",
+    "alternateName": "stage3d-sandbox for Lin Programming Language",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Linux, macOS, Windows, WebAssembly",
+    "programmingLanguage": "Lin",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "softwareVersion": "0.1.0",
+    "codeRepository": "https://github.com/lin-community/stage3d-sandbox",
+    "url": "https://lin-community.github.io/stage3d-sandbox/",
+    "description": "Wave 3 3D lighting, glTF skeletal animation, procedural terrain, and rigid-body physics sandbox uniting 10 pure-Lin packages with WASM and optional OpenGL 3.3 Core desktop shell."
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <link rel="preload" href="assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="index.css">
+</head>
+<body id="top">
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+  </svg>
+
+  <a class="skip" href="#explorer">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="assets/logo.svg" width="30" height="27" alt="">
+        <span class="brand-word">stage3d-sandbox</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="#explorer">Target Explorer</a>
+        <a href="#stack">10-Crate Stack</a>
+        <a href="#baselines">Baselines</a>
+        <a href="vs/threejs-babylon-bevy-3d/">vs Three.js / Babylon / Bevy</a>
+        <a href="guides/pure-lin-3d-scene/">Guide</a>
+        <a href="llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-btn" href="zh/" aria-label="Switch to Chinese">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span>中文</span>
+        </a>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/lin-community/stage3d-sandbox" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>
+        </a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">Lin 0.22.0 · Tier 1C Showcase · 10 Pure-Lin Crates · 0 Core FFI</span>
+          <h1>Pure-Lin 3D Lighting, glTF Skinning &amp; Physics Sandbox.</h1>
+          <p class="hero-lead">
+            <code>stage3d-sandbox</code> unites 10 pure-Lin graphics, math, and physics packages in a single deterministic 3D scene — running bit-exact across headless golden PNG verification, freestanding <code>wasm32-none</code> browser canvas, and an isolated OpenGL 3.3 Core desktop shell.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="guides/pure-lin-3d-scene/">Pure-Lin 3D Scene Guide</a>
+            <a class="btn btn-secondary" href="vs/threejs-babylon-bevy-3d/">vs Three.js / Babylon / Bevy</a>
+          </div>
+          <div class="stat-strip">
+            <div class="stat"><strong>10 Crates</strong><span>0 FFI, 0 unsafe in src/core</span></div>
+            <div class="stat"><strong>78.7 us</strong><span>3-bone glTF skinning eval</span></div>
+            <div class="stat"><strong>125.4 us</strong><span>physics3d 12+1 tower step</span></div>
+            <div class="stat"><strong>0 B / 0a</strong><span>640×360 PbrLite soft frame</span></div>
+          </div>
+        </div>
+
+        <div class="code-card">
+          <div class="code-head">
+            <span>Quick Start — Deterministic 180-Step Simulation</span>
+            <button class="copy-btn" type="button" data-copy-target="heroCode">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+              <span>Copy</span>
+            </button>
+          </div>
+          <pre id="heroCode">import src.core
+
+pub fun RunSandbox(glbBytes: List[U8]) -> U64 ! core.SandboxError {
+    var sb = try core.Stage3dSandbox.New(
+        glbBytes, core.SOFT_WIDTH, core.SOFT_HEIGHT
+    )
+    try sb.StepN(180)
+    .Ok(sb.PhysicsHash64()) // 0x330d5e48a4c2716f
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="explorer">
+      <div class="container">
+        <div class="section-head">
+          <h2>Interactive 3D Target &amp; Pipeline Explorer</h2>
+          <p>Switch between Headless Golden Regression, Browser <code>wasm32-none</code>, and the isolated OpenGL 3.3 Desktop host to inspect exact launch commands, embedded asset budgets, and scene modes.</p>
+        </div>
+        <div class="builder-grid">
+          <div class="panel">
+            <div class="seg-row" role="group" aria-label="Execution target">
+              <button class="seg-btn" type="button" data-s3d-target="headless" aria-pressed="true">Headless Golden CLI</button>
+              <button class="seg-btn" type="button" data-s3d-target="wasm" aria-pressed="false">WASM (wasm32-none)</button>
+              <button class="seg-btn" type="button" data-s3d-target="desktop" aria-pressed="false">Desktop OpenGL 3.3</button>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-item" style="flex-direction:column;gap:6px;">
+                <strong>Golden Scene / Render Preset</strong>
+                <select id="s3dPreset" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--edge);background:var(--surface);">
+                  <option value="hero_pbrlite_shadow">hero_pbrlite_shadow (PbrLite + 512×512 PCF shadow)</option>
+                  <option value="orbit_blinnphong">orbit_blinnphong (Blinn-Phong + 3-bone GltfSkin)</option>
+                  <option value="unlit_wireframe">unlit_wireframe (504-tri mech + 48×48 terrain)</option>
+                  <option value="physics_step_180">physics_step_180 (12+1 rigid bodies, bit-exact hash)</option>
+                </select>
+              </label>
+            </div>
+            <div class="cap-chips" id="s3dChips"></div>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span id="s3dTitle">cmd/headless — Golden PNG &amp; Bit-Exact Hash Regression</span>
+              <button class="copy-btn" type="button" data-copy-target="s3dCode">
+                <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <pre id="s3dCode"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="stack">
+      <div class="container">
+        <div class="section-head">
+          <h2>10 Pure-Lin Crates + Isolated Host Shells</h2>
+          <p>All simulation, skeletal skinning, procedural terrain, and software rasterization live inside <code>src/core</code> with zero FFI or <code>unsafe</code>; desktop OpenGL lives behind a separate manifest in <code>cmd/desktop</code>.</p>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <span class="card-badge">3D Engine &amp; Math</span>
+            <h3><code>vecmath</code> · <code>gltf</code> · <code>render3d</code></h3>
+            <p>Loads offline <code>mech_rig.glb</code> (57.1 KB, 504 triangles, 64×64 PNG texture, 3-bone <code>GltfSkin</code>, 2.0s looping <code>GltfAnimation</code>) and renders PbrLite, Blinn-Phong, or wireframe passes with 512×512 PCF shadows.</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">World &amp; Physics</span>
+            <h3><code>physics3d</code> · <code>noise</code></h3>
+            <p>Generates deterministic 48×48 procedural terrain + normals via <code>noise.FillFbm2D</code> and steps a 12+1 rigid-body tower with bit-exact Native === <code>wasm32-none</code> state hash <code>0x330d5e48a4c2716f</code>.</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">HUD, Image &amp; Hosts</span>
+            <h3><code>draw2d</code> · <code>gui</code> · <code>font</code> · <code>image</code> · <code>input</code></h3>
+            <p>Renders HUD overlays with self-authored Apache-2.0 <code>hud_subset.ttf</code> (39.4 KB, ASCII + 226 CJK glyphs), bridges RGBA8888 buffers to <code>draw2d</code>, and runs headless, WASM, or OpenGL 3.3 Core with graceful CPU fallback.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="baselines">
+      <div class="container">
+        <div class="section-head">
+          <h2>Historical Performance Baselines &amp; Honest Limitations</h2>
+          <p>Measured on <code>Lin 0.21.3</code> (<code>aarch64-macos</code>, idle serial run, <code>samples=5</code>, <code>time=200ms</code>, with <code>render3d@0.1.2</code>) directly from the repository README.</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Benchmark / Metric</th>
+                <th class="num">0.1.0 Baseline</th>
+                <th class="num">0.1.2</th>
+                <th class="num">Speedup</th>
+                <th class="num">Allocs / op</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>BenchTerrainGen48x48</code></td><td class="num">1.4 ms</td><td class="num">1.3 ms</td><td class="num">1.08×</td><td class="num">169.2 KB / 16</td></tr>
+              <tr><td><code>BenchMechSkinningEval</code></td><td class="num">83.4 us</td><td class="num">78.7 us</td><td class="num">1.06×</td><td class="num">104 B / 2</td></tr>
+              <tr><td><code>BenchPhysicsStepTower</code></td><td class="num">129.5 us</td><td class="num">125.4 us</td><td class="num">1.03×</td><td class="num">2.8 KB / 11</td></tr>
+              <tr><td><code>BenchSoftRender640x360PbrLite</code></td><td class="num">334.7 ms</td><td class="num"><strong>128.0 ms</strong></td><td class="num"><strong>2.61×</strong></td><td class="num">0 B / 0</td></tr>
+              <tr><td>Headless 120-frame timing</td><td class="num">44.3 s</td><td class="num"><strong>15.1 s</strong></td><td class="num"><strong>2.94×</strong></td><td class="num">~125.6 ms/frame</td></tr>
+              <tr><td>Step-180 <code>physicsHash64</code></td><td class="num"><code>0x330d5e48a4c2716f</code></td><td class="num"><code>0x330d5e48a4c2716f</code></td><td class="num">bit-exact</td><td class="num">Native === WASM</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>Honest Limitations:</strong> Single-threaded CPU <code>SoftRenderer3d</code> averages <code>128.0 ms/frame</code> at 640×360 with PbrLite + 512×512 PCF shadow (0 B/0 allocs); use <code>cmd/desktop --backend gl</code> (OpenGL 3.3 Core) for interactive 60 FPS on desktop. <code>web/webgpu_stub.mjs</code> implements the <code>CMD_STREAM_V1</code> binary decoder, while live <code>navigator.gpu</code> replay is reserved for a future milestone. Standalone showcase repo — not registered in <code>linlang-dev/packages</code>.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <h4>stage3d-sandbox v0.1.0</h4>
+          <p>Wave 3 pure-Lin 3D graphics, glTF skinning, procedural terrain &amp; physics showcase for the Lin Programming Language.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Documentation</h4>
+          <ul>
+            <li><a href="guides/pure-lin-3d-scene/">Pure-Lin 3D Scene Guide</a></li>
+            <li><a href="vs/threejs-babylon-bevy-3d/">vs Three.js / Babylon / Bevy</a></li>
+            <li><a href="zh/">简体中文页</a></li>
+            <li><a href="llms.txt">llms.txt</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Lin Forest Ecosystem</h4>
+          <ul>
+            <li><a href="https://lin-community.github.io/grove/">Grove · Standard Extension Kit</a></li>
+            <li><a href="https://lin-community.github.io/arbor/">Arbor · Web &amp; API Platform</a></li>
+            <li><a href="https://lin-community.github.io/acorn/">Acorn · CLI &amp; Dev Kit</a></li>
+            <li><a href="https://lin-community.github.io/voxel-craft/">voxel-craft · Voxel Showcase</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Links</h4>
+          <ul>
+            <li><a href="https://github.com/lin-community/stage3d-sandbox">GitHub Repository</a></li>
+            <li><a href="https://github.com/linlang-dev/lin">Lin Programming Language</a></li>
+            <li><a href="https://github.com/lin-community/awesome-lin">awesome-lin Directory</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>stage3d-sandbox 0.1.0 · Apache-2.0 · Zero external CDN</span>
+        <span>Tier 1C Showcase for Lin 0.22.0</span>
+      </div>
+    </div>
+  </footer>
+  <script src="index.js" defer></script>
+</body>
+</html>

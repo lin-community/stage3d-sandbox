@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN" data-default-lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>stage3d-sandbox 0.1.0 · Lin 编程语言（Lin Programming Language）纯 Lin 3D 光影、glTF 骨骼与刚体物理沙盒</title>
+  <meta name="description" content="stage3d-sandbox 0.1.0 面向 Lin Programming Language（Lin Lang）：串联 10 个纯 Lin 包的 3D 光影、glTF 骨骼动画、48×48 程序化地形与刚体物理沙盒，支持无头黄金图、浏览器 wasm32-none 与隔离 OpenGL 3.3 Core 桌面壳。">
+  <link rel="canonical" href="https://lin-community.github.io/stage3d-sandbox/zh/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/stage3d-sandbox/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/stage3d-sandbox/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/stage3d-sandbox/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../llms.txt">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="stage3d-sandbox · Lin Programming Language">
+  <meta property="og:title" content="stage3d-sandbox 0.1.0 · 纯 Lin 3D 光影、glTF 与物理沙盒">
+  <meta property="og:description" content="10 个纯 Lin 包（核心零 FFI/unsafe），Native 与 wasm32-none 第 180 步物理哈希逐位一致，支持无头黄金图与 OpenGL 3.3 桌面壳。">
+  <meta property="og:url" content="https://lin-community.github.io/stage3d-sandbox/zh/">
+  <meta property="og:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="stage3d-sandbox 0.1.0 · 纯 Lin 3D 展示沙盒">
+  <meta name="twitter:description" content="面向 Lin Programming Language 的纯 Lin 3D 光影、glTF 骨骼动画与刚体物理沙盒。">
+  <meta name="twitter:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "stage3d-sandbox",
+    "alternateName": "stage3d-sandbox for Lin Programming Language",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Linux, macOS, Windows, WebAssembly",
+    "programmingLanguage": "Lin",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "softwareVersion": "0.1.0",
+    "codeRepository": "https://github.com/lin-community/stage3d-sandbox",
+    "url": "https://lin-community.github.io/stage3d-sandbox/zh/",
+    "description": "Wave 3 3D 光影、glTF 骨骼动画、程序化地形与刚体物理沙盒：串联 10 个纯 Lin 包，支持无头黄金图回归、浏览器 WASM 与可选原生 OpenGL 3.3 Core 桌面壳。"
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+  <link rel="preload" href="../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="../index.css">
+</head>
+<body id="top">
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+  </svg>
+
+  <a class="skip" href="#explorer">跳至正文</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="../assets/logo.svg" width="30" height="27" alt="">
+        <span class="brand-word">stage3d-sandbox</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="主导航">
+        <a href="#explorer">目标运行器</a>
+        <a href="#stack">10 包架构</a>
+        <a href="#baselines">实测基线</a>
+        <a href="../vs/threejs-babylon-bevy-3d/">对比选型</a>
+        <a href="../guides/pure-lin-3d-scene/">实战指南</a>
+        <a href="../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-btn" href="../" aria-label="Switch to English">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span>EN</span>
+        </a>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="切换主题">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/lin-community/stage3d-sandbox" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>
+        </a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="菜单" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">Lin 0.22.0 · Tier 1C 展示样板 · 10 个纯 Lin 包 · 核心零 FFI</span>
+          <h1>纯 Lin 3D 光影、glTF 骨骼与刚体物理沙盒。</h1>
+          <p class="hero-lead">
+            <code>stage3d-sandbox</code> 在零 FFI / 零 <code>unsafe</code> 的 <code>src/core</code> 中串联 10 个纯 Lin 图形与物理包，支持无头黄金图回归、浏览器 <code>wasm32-none</code> 软光栅（与 Native 逐位一致）及隔离 OpenGL 3.3 Core 桌面壳。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="../guides/pure-lin-3d-scene/">纯 Lin 3D 场景实战指南</a>
+            <a class="btn btn-secondary" href="../vs/threejs-babylon-bevy-3d/">对比 Three.js / Babylon / Bevy</a>
+          </div>
+          <div class="stat-strip">
+            <div class="stat"><strong>10 个包</strong><span>src/core 零 FFI / 零 unsafe</span></div>
+            <div class="stat"><strong>78.7 us</strong><span>3 骨 glTF 蒙皮计算</span></div>
+            <div class="stat"><strong>125.4 us</strong><span>physics3d 12+1 刚体单步</span></div>
+            <div class="stat"><strong>0 B / 0a</strong><span>640×360 PbrLite 软光栅</span></div>
+          </div>
+        </div>
+
+        <div class="code-card">
+          <div class="code-head">
+            <span>快速上手 — 180 步确定性仿真</span>
+            <button class="copy-btn" type="button" data-copy-target="heroCode">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+              <span>复制</span>
+            </button>
+          </div>
+          <pre id="heroCode">import src.core
+
+pub fun RunSandbox(glbBytes: List[U8]) -> U64 ! core.SandboxError {
+    var sb = try core.Stage3dSandbox.New(
+        glbBytes, core.SOFT_WIDTH, core.SOFT_HEIGHT
+    )
+    try sb.StepN(180)
+    .Ok(sb.PhysicsHash64()) // 0x330d5e48a4c2716f
+}</pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="explorer">
+      <div class="container">
+        <div class="section-head">
+          <h2>交互式 3D 运行目标与渲染管线浏览器</h2>
+          <p>在无头黄金图 CLI、浏览器 <code>wasm32-none</code> 与独立 OpenGL 3.3 Core 桌面壳之间切换，实时查看运行命令、离线资产规格与逐位对账哈希。</p>
+        </div>
+        <div class="builder-grid">
+          <div class="panel">
+            <div class="seg-row" role="group" aria-label="运行目标">
+              <button class="seg-btn" type="button" data-s3d-target="headless" aria-pressed="true">无头黄金图 CLI</button>
+              <button class="seg-btn" type="button" data-s3d-target="wasm" aria-pressed="false">浏览器 WASM</button>
+              <button class="seg-btn" type="button" data-s3d-target="desktop" aria-pressed="false">桌面 OpenGL 3.3</button>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-item" style="flex-direction:column;gap:6px;">
+                <strong>黄金场景 / 渲染预设</strong>
+                <select id="s3dPreset" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--edge);background:var(--surface);">
+                  <option value="hero_pbrlite_shadow">hero_pbrlite_shadow（PbrLite + 512×512 PCF 阴影）</option>
+                  <option value="orbit_blinnphong">orbit_blinnphong（Blinn-Phong + 3 骨 GltfSkin）</option>
+                  <option value="unlit_wireframe">unlit_wireframe（504 面机甲 + 48×48 地形线框）</option>
+                  <option value="physics_step_180">physics_step_180（12+1 刚体塔第 180 步）</option>
+                </select>
+              </label>
+            </div>
+            <div class="cap-chips" id="s3dChips"></div>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span id="s3dTitle">cmd/headless — 黄金 PNG 与物理哈希回归</span>
+              <button class="copy-btn" type="button" data-copy-target="s3dCode">
+                <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span>复制</span>
+              </button>
+            </div>
+            <pre id="s3dCode"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="stack">
+      <div class="container">
+        <div class="section-head">
+          <h2>10 个纯 Lin 包 + 隔离桌面宿主</h2>
+          <p>仿真、骨骼蒙皮、程序化地形与软光栅全部收敛于零 FFI 的 <code>src/core</code>；原生 OpenGL 3.3 Core 通过 <code>cmd/desktop</code> 独立清单隔离。</p>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <span class="card-badge">3D 渲染与数学</span>
+            <h3><code>vecmath</code> · <code>gltf</code> · <code>render3d</code></h3>
+            <p>内置离线 <code>mech_rig.glb</code>（57.1 KB，504 三角形，64×64 PNG 纹理，3 骨 <code>GltfSkin</code>，2.0s 循环动画），支持 PbrLite、Blinn-Phong 与线框模式及 512×512 PCF 阴影。</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">地形与刚体物理</span>
+            <h3><code>physics3d</code> · <code>noise</code></h3>
+            <p>使用 <code>noise.FillFbm2D</code> 生成 48×48 程序化地形与法线，<code>physics3d</code> 仿真 12+1 刚体塔，第 180 步哈希 <code>0x330d5e48a4c2716f</code> 在 Native 与 <code>wasm32-none</code> 逐位一致。</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">HUD、图像与宿主</span>
+            <h3><code>draw2d</code> · <code>gui</code> · <code>font</code> · <code>image</code> · <code>input</code></h3>
+            <p>自研 Apache-2.0 <code>hud_subset.ttf</code>（39.4 KB，ASCII + 226 个 HUD 汉字）绘制叠加层，支持无头回归、WASM Canvas 与 OpenGL 3.3 优雅回退至 <code>SoftRenderer3d</code>。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="baselines">
+      <div class="container">
+        <div class="section-head">
+          <h2>历史性能基线与已知限制</h2>
+          <p>历史基线测于 <code>Lin 0.21.3</code>（<code>aarch64-macos</code>，空闲串行，<code>samples=5</code>，<code>time=200ms</code>，配合 <code>render3d@0.1.2</code>），与仓库 README 完全一致。</p>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>基准项 / 指标</th>
+                <th class="num">0.1.0 基线</th>
+                <th class="num">0.1.2</th>
+                <th class="num">提速比</th>
+                <th class="num">分配 / op</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>BenchTerrainGen48x48</code></td><td class="num">1.4 ms</td><td class="num">1.3 ms</td><td class="num">1.08×</td><td class="num">169.2 KB / 16</td></tr>
+              <tr><td><code>BenchMechSkinningEval</code></td><td class="num">83.4 us</td><td class="num">78.7 us</td><td class="num">1.06×</td><td class="num">104 B / 2</td></tr>
+              <tr><td><code>BenchPhysicsStepTower</code></td><td class="num">129.5 us</td><td class="num">125.4 us</td><td class="num">1.03×</td><td class="num">2.8 KB / 11</td></tr>
+              <tr><td><code>BenchSoftRender640x360PbrLite</code></td><td class="num">334.7 ms</td><td class="num"><strong>128.0 ms</strong></td><td class="num"><strong>2.61×</strong></td><td class="num">0 B / 0</td></tr>
+              <tr><td>无头 120 帧总耗时</td><td class="num">44.3 s</td><td class="num"><strong>15.1 s</strong></td><td class="num"><strong>2.94×</strong></td><td class="num">~125.6 ms/帧</td></tr>
+              <tr><td>第 180 步 <code>physicsHash64</code></td><td class="num"><code>0x330d5e48a4c2716f</code></td><td class="num"><code>0x330d5e48a4c2716f</code></td><td class="num">逐位一致</td><td class="num">Native === WASM</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout">
+          <strong>诚实限制：</strong> 单线程 CPU 软光栅在 640×360 多光源 + 512×512 PCF 阴影下约 <code>128.0 ms/帧</code>（0 B/0 分配）；交互式 60 FPS 请使用 <code>cmd/desktop --backend gl</code>（OpenGL 3.3 Core）。<code>web/webgpu_stub.mjs</code> 已预留 <code>CMD_STREAM_V1</code> 解码存根，实机 <code>navigator.gpu</code> 回放留待后续里程碑。本仓为独立 Showcase，不注册至 <code>linlang-dev/packages</code>。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <h4>stage3d-sandbox v0.1.0</h4>
+          <p>面向 Lin Programming Language 的 Wave 3 纯 Lin 3D 光影、glTF 骨骼与刚体物理展示仓。</p>
+        </div>
+        <div class="footer-col">
+          <h4>文档导航</h4>
+          <ul>
+            <li><a href="../guides/pure-lin-3d-scene/">纯 Lin 3D 场景指南</a></li>
+            <li><a href="../vs/threejs-babylon-bevy-3d/">对比 Three.js / Babylon / Bevy</a></li>
+            <li><a href="../">English Homepage</a></li>
+            <li><a href="../llms.txt">llms.txt</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Lin 森林生态</h4>
+          <ul>
+            <li><a href="https://lin-community.github.io/grove/">Grove · 标准扩展套件</a></li>
+            <li><a href="https://lin-community.github.io/arbor/">Arbor · Web 与 API 平台</a></li>
+            <li><a href="https://lin-community.github.io/acorn/">Acorn · CLI 与开发工具</a></li>
+            <li><a href="https://lin-community.github.io/voxel-craft/">voxel-craft · 体素引擎展示</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>外部链接</h4>
+          <ul>
+            <li><a href="https://github.com/lin-community/stage3d-sandbox">GitHub 仓库</a></li>
+            <li><a href="https://github.com/linlang-dev/lin">Lin 编程语言官网仓</a></li>
+            <li><a href="https://github.com/lin-community/awesome-lin">awesome-lin 生态索引</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>stage3d-sandbox 0.1.0 · Apache-2.0 · 零外部 CDN</span>
+        <span>面向 Lin 0.22.0 的 Tier 1C Showcase</span>
+      </div>
+    </div>
+  </footer>
+  <script src="../index.js" defer></script>
+</body>
+</html>

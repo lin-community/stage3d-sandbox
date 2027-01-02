@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>stage3d-sandbox vs Three.js, Babylon.js &amp; Bevy 3D · Lin Programming Language</title>
+  <meta name="description" content="Honest comparison of stage3d-sandbox 0.1.0 for the Lin Programming Language against Three.js, Babylon.js, and Bevy 3D: pure-Lin deterministic software rendering, glTF skinning, physics3d, WASM parity, and scope boundaries.">
+  <link rel="canonical" href="https://lin-community.github.io/stage3d-sandbox/vs/threejs-babylon-bevy-3d/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/stage3d-sandbox/vs/threejs-babylon-bevy-3d/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/stage3d-sandbox/vs/threejs-babylon-bevy-3d/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="stage3d-sandbox · Lin Programming Language">
+  <meta property="og:title" content="stage3d-sandbox vs Three.js, Babylon.js &amp; Bevy 3D · Lin Lang">
+  <meta property="og:description" content="Comparing Lin's pure-Lin 10-crate 3D showcase against Three.js, Babylon.js, and Bevy 3D.">
+  <meta property="og:url" content="https://lin-community.github.io/stage3d-sandbox/vs/threejs-babylon-bevy-3d/">
+  <meta property="og:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="stage3d-sandbox vs Three.js, Babylon.js &amp; Bevy 3D · Lin Lang">
+  <meta name="twitter:description" content="Deterministic pure-Lin 3D sandbox vs Three.js, Babylon.js, and Bevy.">
+  <meta name="twitter:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+  <link rel="preload" href="../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body>
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img src="../../assets/logo.svg" width="30" height="27" alt="">
+        <span class="brand-word">stage3d-sandbox</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../guides/pure-lin-3d-scene/">3D Scene Guide</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="sub-hero">
+    <div class="container">
+      <div class="breadcrumb"><a href="../../">stage3d-sandbox</a> <span>/</span> <span>vs Three.js, Babylon.js &amp; Bevy 3D</span></div>
+      <h1>stage3d-sandbox vs Three.js, Babylon.js &amp; Bevy 3D</h1>
+      <p class="hero-lead">How Lin's pure-Lin 10-crate deterministic 3D sandbox compares against mature JS/Rust 3D engines — and what it explicitly proves.</p>
+    </div>
+  </section>
+
+  <main class="section">
+    <div class="container prose">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>stage3d-sandbox (Lin)</th>
+              <th>Three.js / Babylon.js</th>
+              <th>Bevy 3D (Rust)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Role</td>
+              <td>Standalone Lin 3D ecosystem showcase (10 crates)</td>
+              <td>Production WebGL/WebGPU JS engines</td>
+              <td>Production Rust ECS game engine (wgpu)</td>
+            </tr>
+            <tr>
+              <td>Core Purity &amp; Determinism</td>
+              <td><strong>0 FFI / 0 unsafe</strong> in <code>src/core</code>; bit-exact Native === <code>wasm32-none</code> hash</td>
+              <td>Depends on browser GPU driver &amp; JS runtime</td>
+              <td>Native/WASM via wgpu + Rust crates</td>
+            </tr>
+            <tr>
+              <td>Rendering Backends</td>
+              <td><code>SoftRenderer3d</code> (CPU, 0 B/0a, 128 ms) + optional isolated OpenGL 3.3 Core; WebGPU stub reserved</td>
+              <td>WebGL2 &amp; WebGPU hardware pipelines</td>
+              <td>Vulkan / Metal / DX12 / WebGPU via wgpu</td>
+            </tr>
+            <tr>
+              <td>Headless CI Verification</td>
+              <td>4 golden PNGs + step-180 hash with 0 GPU required</td>
+              <td>Requires headless browser / SwiftShader</td>
+              <td>Requires headless GPU / software adapter</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>What stage3d-sandbox Proves Today</h2>
+      <ul>
+        <li>That 10 independent pure-Lin packages (<code>vecmath</code>, <code>gltf</code>, <code>render3d</code>, <code>physics3d</code>, <code>noise</code>, <code>image</code>, <code>draw2d</code>, <code>gui</code>, <code>font</code>, <code>input</code>) compose cleanly with zero C/C++ FFI in core simulation and rendering.</li>
+        <li>Bit-exact cross-target determinism: <code>StepN(180)</code> yields identical <code>physicsHash64 = 0x330d5e48a4c2716f</code> on both native <code>cmd/headless</code> and browser <code>wasm32-none</code>.</li>
+        <li>Clean FFI host isolation: desktop OpenGL 3.3 Core (<code>window</code> + <code>gfx_ffi</code>) lives in a separate <code>cmd/desktop</code> manifest and gracefully falls back to <code>SoftRenderer3d</code> when OpenGL is unavailable.</li>
+      </ul>
+
+      <h2>When to Use Three.js, Babylon.js, or Bevy Instead</h2>
+      <p>For commercial browser or desktop 3D games requiring full PBR/IBL shaders, real-time 60+ FPS WebGPU rendering, asset pipelines, and large third-party plugin ecosystems, Three.js, Babylon.js, and Bevy remain far more mature. <code>stage3d-sandbox</code> is a focused architectural showcase for the Lin Programming Language.</p>
+
+      <p><a class="btn btn-primary" href="../../guides/pure-lin-3d-scene/">Next: Pure-Lin 3D Scene Guide</a></p>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-bottom">
+      <span><a href="../../">stage3d-sandbox 0.1.0</a> · <a href="https://lin-community.github.io/grove/">Grove</a> · <a href="https://lin-community.github.io/arbor/">Arbor</a> · <a href="https://lin-community.github.io/acorn/">Acorn</a> · <a href="https://github.com/linlang-dev/lin">Lin Lang</a></span>
+      <span>Apache-2.0 · Zero external CDN</span>
+    </div>
+  </footer>
+  <script src="../../index.js" defer></script>
+</body>
+</html>

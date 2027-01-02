@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pure-Lin 3D Scene, glTF Skinning &amp; WASM Guide · stage3d-sandbox for Lin Programming Language</title>
+  <meta name="description" content="Hands-on guide to stage3d-sandbox 0.1.0 in the Lin Programming Language: run tests, verify bit-exact headless golden PNGs, build the wasm32-none client, and run the isolated OpenGL 3.3 Core desktop host.">
+  <link rel="canonical" href="https://lin-community.github.io/stage3d-sandbox/guides/pure-lin-3d-scene/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/stage3d-sandbox/guides/pure-lin-3d-scene/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/stage3d-sandbox/guides/pure-lin-3d-scene/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="stage3d-sandbox · Lin Programming Language">
+  <meta property="og:title" content="Pure-Lin 3D Scene &amp; WASM Parity Guide · stage3d-sandbox 0.1.0">
+  <meta property="og:description" content="Reproduce stage3d-sandbox locally: unit/race tests, headless golden PNG verification, wasm32-none build, and desktop OpenGL 3.3 host.">
+  <meta property="og:url" content="https://lin-community.github.io/stage3d-sandbox/guides/pure-lin-3d-scene/">
+  <meta property="og:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Pure-Lin 3D Scene &amp; WASM Guide · stage3d-sandbox 0.1.0">
+  <meta name="twitter:description" content="Step-by-step reproduction for stage3d-sandbox in the Lin Programming Language.">
+  <meta name="twitter:image" content="https://lin-community.github.io/stage3d-sandbox/assets/og-card.png">
+  <link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+  <link rel="preload" href="../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body>
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img src="../../assets/logo.svg" width="30" height="27" alt="">
+        <span class="brand-word">stage3d-sandbox</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../vs/threejs-babylon-bevy-3d/">vs Three.js / Babylon / Bevy</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="sub-hero">
+    <div class="container">
+      <div class="breadcrumb"><a href="../../">stage3d-sandbox</a> <span>/</span> <span>Guides</span> <span>/</span> <span>Pure-Lin 3D Scene</span></div>
+      <h1>Pure-Lin 3D Scene, Golden PNGs &amp; WASM Parity Guide</h1>
+      <p class="hero-lead">Clone and verify the entire 10-crate 3D pipeline on Lin <code>&gt;=0.22.0</code> without needing a GPU in CI.</p>
+    </div>
+  </section>
+
+  <main class="section">
+    <div class="container prose">
+      <h2>1. Core Checks &amp; Race Tests</h2>
+      <div class="code-card">
+        <div class="code-head">
+          <span>terminal</span>
+          <button class="copy-btn" type="button" data-copy-target="gCheck"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span>Copy</span></button>
+        </div>
+        <pre id="gCheck">lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race -v .</pre>
+      </div>
+
+      <h2>2. Build Freestanding <code>wasm32-none</code> &amp; Verify Parity</h2>
+      <p>Compiles <code>src/client</code> to a standalone WebAssembly module and verifies step-180 <code>physicsHash64 = 0x330d5e48a4c2716f</code> matches native execution bit-for-bit.</p>
+      <div class="code-card">
+        <div class="code-head">
+          <span>terminal</span>
+          <button class="copy-btn" type="button" data-copy-target="gWasm"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span>Copy</span></button>
+        </div>
+        <pre id="gWasm">lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+node tests/wasm_smoke.mjs</pre>
+      </div>
+
+      <h2>3. Verify Headless Golden PNGs</h2>
+      <p>Generates and diffs all 4 deterministic golden renders (<code>hero_pbrlite_shadow</code>, <code>orbit_blinnphong</code>, <code>unlit_wireframe</code>, <code>physics_step_180</code>) plus <code>physics_step_180.hash</code>.</p>
+      <div class="code-card">
+        <div class="code-head">
+          <span>terminal</span>
+          <button class="copy-btn" type="button" data-copy-target="gGolden"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span>Copy</span></button>
+        </div>
+        <pre id="gGolden">(cd cmd/headless && lin run . -- --verify-golden --out ../../out/3d --golden-dir ../../tests/golden)</pre>
+      </div>
+
+      <h2>4. Optional Isolated OpenGL 3.3 Core Desktop Host</h2>
+      <p><code>cmd/desktop</code> uses a separate manifest declaring <code>window</code> and <code>gfx_ffi</code>. When OpenGL is unavailable, it gracefully logs <code>[fallback] OpenGL unavailable, using SoftRenderer3d</code>.</p>
+      <div class="code-card">
+        <div class="code-head">
+          <span>terminal</span>
+          <button class="copy-btn" type="button" data-copy-target="gDesk"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg><span>Copy</span></button>
+        </div>
+        <pre id="gDesk">(cd cmd/desktop && lin run . -- --backend gl)</pre>
+      </div>
+
+      <p><a class="btn btn-secondary" href="../../vs/threejs-babylon-bevy-3d/">Read: stage3d-sandbox vs Three.js, Babylon.js &amp; Bevy 3D</a></p>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-bottom">
+      <span><a href="../../">stage3d-sandbox 0.1.0</a> · <a href="https://lin-community.github.io/grove/">Grove</a> · <a href="https://lin-community.github.io/arbor/">Arbor</a> · <a href="https://lin-community.github.io/acorn/">Acorn</a> · <a href="https://github.com/linlang-dev/lin">Lin Lang</a></span>
+      <span>Apache-2.0 · Zero external CDN</span>
+    </div>
+  </footer>
+  <script src="../../index.js" defer></script>
+</body>
+</html>
