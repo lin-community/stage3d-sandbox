@@ -108,6 +108,9 @@ pub struct SandboxTelemetry {
 	pub lastPickBodyId: I32 = -1 as I32
 	pub lastPickMaterial: String = "none"
 	pub lastPickHit: Bool = false
+	pub navPolyCount: I64 = 0
+	pub navAgentCount: I64 = 0
+	pub crowdHash64: U64 = 0u64
 }
 
 /// Pure-Lin structured error type for `stage3d-sandbox` core modules.
@@ -118,6 +121,8 @@ pub enum SandboxErrorKind {
 	BackendFailure
 	PhysicsFailure
 	RenderFailure
+	NavFailure
+	NetcodeFailure
 }
 
 pub struct SandboxError {
@@ -138,6 +143,8 @@ def SandboxError {
 			.BackendFailure => "BackendFailure"
 			.PhysicsFailure => "PhysicsFailure"
 			.RenderFailure => "RenderFailure"
+			.NavFailure => "NavFailure"
+			.NetcodeFailure => "NetcodeFailure"
 		}
 		tag + ": " + self.message
 	}

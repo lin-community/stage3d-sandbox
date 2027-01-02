@@ -1,0 +1,319 @@
+//! Integration tests for `navmesh` terrain/crowd steering, `netcode` GGPO rollback sync,
+//! and a deterministic headless 60-second (`3600`-tick at `60Hz`) 3D soak test.
+
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import render3d
+import stage3d_sandbox.core
+import std.testing
+import vecmath
+
+const SOAK_TICKS_60S: I64 = 3600
+const SOAK_RENDER_W: I64 = 160
+const SOAK_RENDER_H: I64 = 90
+const FRAME_FNV_OFFSET: U64 = 14695981039346656037u64
+const FRAME_FNV_PRIME: U64 = 1099511628211u64
+
+struct SoakSummary {
+	ok: Bool
+	errMsg: String
+	physicsHash600: U64
+	physicsHash1800: U64
+	physicsHash3600: U64
+	crowdHash600: U64
+	crowdHash1800: U64
+	crowdHash3600: U64
+	frameHash600: U64
+	frameHash1800: U64
+	frameHash3600: U64
+	netChecksum: U64
+	netRollbacks: I64
+	netResimulated: I64
+	netPacketsDropped: I64
+	navReplans: I64
+	navPolys: I64
+	desyncDetected: Bool
+}
+
+fun FailSoak(msg: String) -> SoakSummary {
+	SoakSummary{
+		ok: false
+		errMsg: msg
+		physicsHash600: 0u64
+		physicsHash1800: 0u64
+		physicsHash3600: 0u64
+		crowdHash600: 0u64
+		crowdHash1800: 0u64
+		crowdHash3600: 0u64
+		frameHash600: 0u64
+		frameHash1800: 0u64
+		frameHash3600: 0u64
+		netChecksum: 0u64
+		netRollbacks: 0
+		netResimulated: 0
+		netPacketsDropped: 0
+		navReplans: 0
+		navPolys: 0
+		desyncDetected: true
+	}
+}
+
+fun HashPixels64(pixels: Slice[U32]) -> U64 {
+	var h = FRAME_FNV_OFFSET
+	var i: I64 = 0
+	for i < pixels.Len() {
+		let p = pixels[i] as U64
+		h = (h ^ (p & 0xFFu64)) * FRAME_FNV_PRIME
+		h = (h ^ ((p >> 8u64) & 0xFFu64)) * FRAME_FNV_PRIME
+		h = (h ^ ((p >> 16u64) & 0xFFu64)) * FRAME_FNV_PRIME
+		h = (h ^ ((p >> 24u64) & 0xFFu64)) * FRAME_FNV_PRIME
+		i += 1
+	}
+	h
+}
+
+fun RunSingleSoak60s(glbBytes: List[U8]) -> SoakSummary {
+	var sb = match core.Stage3dSandbox.New(glbBytes, SOAK_RENDER_W, SOAK_RENDER_H) {
+		.Ok(s) => s
+		.Err(e) => return FailSoak("sandbox init: " + e.ToString())
+	}
+	var netPair = match core.PeerSyncPair.New(7, 2) {
+		.Ok(p) => p
+		.Err(e) => return FailSoak("netcode init: " + e.ToString())
+	}
+	var renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: SOAK_RENDER_W
+		height: SOAK_RENDER_H
+		enableShadows: false
+		shadowMapSize: 128
+	}) {
+		.Ok(r) => r
+		.Err(e) => return FailSoak("renderer init: " + e.ToString())
+	}
+	var pixels: List[U32] = List[U32].WithCapacity(SOAK_RENDER_W * SOAK_RENDER_H)
+	var pi: I64 = 0
+	for pi < SOAK_RENDER_W * SOAK_RENDER_H {
+		pixels.Push(core.COLOR_BG_VOID)
+		pi += 1
+	}
+
+	var phys600: U64 = 0u64
+	var phys1800: U64 = 0u64
+	var phys3600: U64 = 0u64
+	var crowd600: U64 = 0u64
+	var crowd1800: U64 = 0u64
+	var crowd3600: U64 = 0u64
+	var frame600: U64 = 0u64
+	var frame1800: U64 = 0u64
+	var frame3600: U64 = 0u64
+
+	var tick: I64 = 0
+	for tick < SOAK_TICKS_60S {
+		match sb.Step(core.FIXED_DT_SEC) {
+			.Ok(_) => {}
+			.Err(e) => return FailSoak("step failed at tick " + tick.ToString() + ": " + e.ToString())
+		}
+		match netPair.StepFrame(tick, true) {
+			.Ok(_) => {}
+			.Err(e) => return FailSoak("netcode step failed at tick " + tick.ToString() + ": " + e.ToString())
+		}
+
+		let stepNum = tick + 1
+		if stepNum % 300 == 0 {
+			if !sb.navCrowd.AllAgentsFiniteAndInBounds() {
+				return FailSoak("crowd agent out of bounds or non-finite at tick " + stepNum.ToString())
+			}
+			if !netPair.CheckConfirmedSync() {
+				return FailSoak("netcode confirmed desync at tick " + stepNum.ToString())
+			}
+		}
+
+		if stepNum == 600 || stepNum == 1800 || stepNum == 3600 {
+			match RenderSoftSceneInto(var renderer, var sb.scene, sb.camera, var pixels, SOAK_RENDER_W, SOAK_RENDER_H) {
+				.Ok(_) => {}
+				.Err(e) => return FailSoak("render failed at tick " + stepNum.ToString() + ": " + e.ToString())
+			}
+			let fh = HashPixels64(pixels.AsSlice())
+			if stepNum == 600 {
+				phys600 = sb.PhysicsHash64()
+				crowd600 = sb.CrowdHash64()
+				frame600 = fh
+			} else if stepNum == 1800 {
+				phys1800 = sb.PhysicsHash64()
+				crowd1800 = sb.CrowdHash64()
+				frame1800 = fh
+			} else {
+				phys3600 = sb.PhysicsHash64()
+				crowd3600 = sb.CrowdHash64()
+				frame3600 = fh
+			}
+		}
+		tick += 1
+	}
+
+	// Flush tail packets so both rollback peers confirm all soak frames.
+	var tail: I64 = 0
+	for tail < 6 {
+		match netPair.StepFrame(SOAK_TICKS_60S + tail, false) {
+			.Ok(_) => {}
+			.Err(e) => return FailSoak("netcode tail flush failed: " + e.ToString())
+		}
+		tail += 1
+	}
+
+	let netRes = netPair.ResultSummary()
+	SoakSummary{
+		ok: !netRes.desyncDetected && sb.navCrowd.AllAgentsFiniteAndInBounds() && sb.phys.world.stepCount == 3600u64
+		errMsg: ""
+		physicsHash600: phys600
+		physicsHash1800: phys1800
+		physicsHash3600: phys3600
+		crowdHash600: crowd600
+		crowdHash1800: crowd1800
+		crowdHash3600: crowd3600
+		frameHash600: frame600
+		frameHash1800: frame1800
+		frameHash3600: frame3600
+		netChecksum: netRes.peer0Checksum
+		netRollbacks: netRes.totalRollbacks
+		netResimulated: netRes.framesResimulated
+		netPacketsDropped: netRes.packetsDropped
+		navReplans: sb.navCrowd.replanCount
+		navPolys: sb.navCrowd.polyCount
+		desyncDetected: netRes.desyncDetected
+	}
+}
+
+@Test
+fun TestNavMeshTerrainAndCrowdSteering(t: ^testing.Test) {
+	var sb1 = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("sandbox init failed: " + e.ToString())
+			return
+		}
+	}
+	var sb2 = match core.Stage3dSandbox.New(MechGlbBytes(), core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("sandbox2 init failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(sb1.navCrowd.polyCount >= 200)
+	t.Assert(sb1.navCrowd.AgentCount() == 4)
+	t.Assert(sb1.telemetry.navPolyCount == sb1.navCrowd.polyCount)
+	t.Assert(sb1.telemetry.navAgentCount == 4)
+
+	// Verify A* + SSFA routes cleanly around the rigid-body tower footprint.
+	let pr = match sb1.navCrowd.PlanPath(vecmath.Vec3.New(-3.2, 0.0, -3.2), vecmath.Vec3.New(3.2, 0.0, 3.2)) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("PlanPath failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(pr.found)
+	t.Assert(pr.polys.Len() >= 4)
+	t.Assert(pr.waypoints.Len() >= 2)
+
+	let initPos = match sb1.navCrowd.crowd.Agent(sb1.navCrowd.agentIds[0]) {
+		.Some(a) => a.pos
+		.None => vecmath.Vec3.Zero()
+	}
+
+	match sb1.StepN(180) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("sb1.StepN(180) failed: " + e.ToString())
+			return
+		}
+	}
+	match sb2.StepN(180) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("sb2.StepN(180) failed: " + e.ToString())
+			return
+		}
+	}
+
+	t.Assert(sb1.navCrowd.AllAgentsFiniteAndInBounds())
+	let movedPos = match sb1.navCrowd.crowd.Agent(sb1.navCrowd.agentIds[0]) {
+		.Some(a) => a.pos
+		.None => initPos
+	}
+	let dx = movedPos.x - initPos.x
+	let dz = movedPos.z - initPos.z
+	let movedDist = math.Sqrt(dx * dx + dz * dz)
+	t.Assert(movedDist > 2.0)
+	t.Assert(sb1.CrowdHash64() == sb2.CrowdHash64())
+	t.Assert(sb1.telemetry.crowdHash64 == sb1.CrowdHash64())
+}
+
+@Test
+fun TestNetcodeRollbackZeroDesyncUnderLoss(t: ^testing.Test) {
+	let res1 = match core.RunLossyRollbackSync(240, 5, 2) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("RunLossyRollbackSync failed: " + e.ToString())
+			return
+		}
+	}
+	let res2 = match core.RunLossyRollbackSync(240, 5, 2) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("RunLossyRollbackSync #2 failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!res1.desyncDetected)
+	t.Assert(res1.totalRollbacks > 0)
+	t.Assert(res1.framesResimulated > 0)
+	t.Assert(res1.packetsDropped > 0)
+	t.Assert(res1.packetsDelivered > 0)
+	t.Assert(res1.confirmedFrame >= 240)
+	t.Assert(res1.peer0Checksum == res1.peer1Checksum)
+	t.Assert(res1.peer0Checksum == res2.peer0Checksum)
+}
+
+@Test
+fun TestHeadless60Second3dSoak3600Ticks(t: ^testing.Test) {
+	// Run two independent 60-second (3600-tick @ 60Hz) headless 3D soak instances concurrently
+	// to validate zero data races under --race, zero OOM/panics, and bit-exact determinism.
+	let glb1 = MechGlbBytes()
+	let glb2 = MechGlbBytes()
+	let worker1 = spawn { RunSingleSoak60s(glb1) }
+	let worker2 = spawn { RunSingleSoak60s(glb2) }
+	let s1 = worker1.Join()
+	let s2 = worker2.Join()
+
+	if !s1.ok {
+		t.Fail("soak worker 1 failed: " + s1.errMsg)
+		return
+	}
+	if !s2.ok {
+		t.Fail("soak worker 2 failed: " + s2.errMsg)
+		return
+	}
+	t.Assert(!s1.desyncDetected)
+	t.Assert(!s2.desyncDetected)
+	t.Assert(s1.navPolys >= 200)
+	t.Assert(s1.navReplans >= 20)
+	t.Assert(s1.netRollbacks > 0)
+	t.Assert(s1.netResimulated > 0)
+	t.Assert(s1.netPacketsDropped > 0)
+	t.Assert(s1.frameHash600 != 0u64 && s1.frameHash1800 != 0u64 && s1.frameHash3600 != 0u64)
+
+	// Cross-worker bit-exact determinism across physics, navmesh crowd, rendered frames, and netcode.
+	t.Assert(s1.physicsHash600 == s2.physicsHash600)
+	t.Assert(s1.physicsHash1800 == s2.physicsHash1800)
+	t.Assert(s1.physicsHash3600 == s2.physicsHash3600)
+	t.Assert(s1.crowdHash600 == s2.crowdHash600)
+	t.Assert(s1.crowdHash1800 == s2.crowdHash1800)
+	t.Assert(s1.crowdHash3600 == s2.crowdHash3600)
+	t.Assert(s1.frameHash600 == s2.frameHash600)
+	t.Assert(s1.frameHash1800 == s2.frameHash1800)
+	t.Assert(s1.frameHash3600 == s2.frameHash3600)
+	t.Assert(s1.netChecksum == s2.netChecksum)
+}

@@ -17,6 +17,7 @@ pub struct Stage3dSandbox {
 	pub playAnim: Bool
 	pub backend: BackendKind
 	pub terrain: TerrainData
+	pub navCrowd: SandboxNavCrowd
 	pub rig: MechRigState
 	pub phys: PhysicsSandbox
 	pub scene: render3d.Scene3d
@@ -35,6 +36,7 @@ def Stage3dSandbox {
 	/// Constructs a fully initialized sandbox from embedded offline GLB bytes (or fallback).
 	pub fun New(glbBytes: List[U8], width: I64, height: I64) -> Stage3dSandbox ! SandboxError {
 		let terrain = BuildProceduralTerrain(TERRAIN_GRID, TERRAIN_SPAN, PAD_RADIUS, TERRAIN_SEED)
+		let navCrowd = try SandboxNavCrowd.BuildFromTerrain(terrain)
 		var rig = MechRigState.Load(glbBytes)
 		try rig.SampleAndSkin(0.0)
 		let phys = try PhysicsSandbox.New()
@@ -66,6 +68,7 @@ def Stage3dSandbox {
 			playAnim: true
 			backend: .SoftRaster
 			terrain: terrain
+			navCrowd: navCrowd
 			rig: rig
 			phys: phys
 			scene: scene
@@ -83,9 +86,10 @@ def Stage3dSandbox {
 		.Ok(sb)
 	}
 
-	/// Advances simulation by one fixed step (`dtSec`), updates skinning and physics sync.
+	/// Advances simulation by one fixed step (`dtSec`), updates skinning, physics, and navmesh crowd.
 	pub fun Step(var self, dtSec: F64) -> Unit ! SandboxError {
 		try self.phys.Step(dtSec)
+		try self.navCrowd.Step(dtSec)
 		self.simTimeSec += dtSec
 		if self.playAnim {
 			try self.rig.SampleAndSkin(self.simTimeSec)
@@ -110,9 +114,10 @@ def Stage3dSandbox {
 		.Ok(.())
 	}
 
-	/// Resets rigid-body stack to initial 12-body collapse tower pose.
+	/// Resets rigid-body stack to initial 12-body collapse tower pose and resets navmesh crowd.
 	pub fun ResetTower(var self) -> Unit ! SandboxError {
 		try self.phys.Reset()
+		self.navCrowd = try SandboxNavCrowd.BuildFromTerrain(self.terrain)
 		let built = try BuildSandboxScene(self.terrain, self.rig, self.phys, self.mode)
 		self.scene = built.0
 		self.handles = built.1
@@ -323,9 +328,16 @@ def Stage3dSandbox {
 		self.telemetry.sleepingBodies = sleep.1
 		self.telemetry.stepCount = self.phys.world.stepCount
 		self.telemetry.physicsHash64 = self.phys.PhysicsHash64()
+		self.telemetry.navPolyCount = self.navCrowd.polyCount
+		self.telemetry.navAgentCount = self.navCrowd.AgentCount()
+		self.telemetry.crowdHash64 = self.navCrowd.CrowdHash64()
 	}
 
 	pub fun PhysicsHash64(self) -> U64 {
 		self.phys.PhysicsHash64()
+	}
+
+	pub fun CrowdHash64(self) -> U64 {
+		self.navCrowd.CrowdHash64()
 	}
 }

@@ -1,0 +1,465 @@
+//! Pure-Lin deterministic GGPO rollback peer synchronization over `netcode` (`NCD1` wire codec).
+//! Implements `netcode.GameStateHost` with integer fixed-point 3D arena motion (`1/1024 m` units)
+//! to guarantee bit-exact cross-target determinism and zero desync across simulated packet loss/delay.
+
+import netcode
+
+const NET_FIXED_SCALE: I64 = 1024
+const NET_ARENA_LIMIT: I64 = 6 * NET_FIXED_SCALE
+const NET_MAX_VEL: I64 = 4 * NET_FIXED_SCALE
+const NET_ACCEL: I64 = 192
+const NET_DASH_BOOST: I64 = 320
+const NET_STATE_BYTES: I64 = 88
+
+fun PushI64Be(var dst: List[U8], v: I64) {
+	let u = v as U64
+	dst.Push(((u >> 56u64) & 0xFFu64) as U8)
+	dst.Push(((u >> 48u64) & 0xFFu64) as U8)
+	dst.Push(((u >> 40u64) & 0xFFu64) as U8)
+	dst.Push(((u >> 32u64) & 0xFFu64) as U8)
+	dst.Push(((u >> 24u64) & 0xFFu64) as U8)
+	dst.Push(((u >> 16u64) & 0xFFu64) as U8)
+	dst.Push(((u >> 8u64) & 0xFFu64) as U8)
+	dst.Push((u & 0xFFu64) as U8)
+}
+
+fun ReadI64Be(src: List[U8], offset: I64) -> I64 {
+	var u: U64 = 0u64
+	u = (u << 8u64) | (src[offset] as U64)
+	u = (u << 8u64) | (src[offset + 1] as U64)
+	u = (u << 8u64) | (src[offset + 2] as U64)
+	u = (u << 8u64) | (src[offset + 3] as U64)
+	u = (u << 8u64) | (src[offset + 4] as U64)
+	u = (u << 8u64) | (src[offset + 5] as U64)
+	u = (u << 8u64) | (src[offset + 6] as U64)
+	u = (u << 8u64) | (src[offset + 7] as U64)
+	u as I64
+}
+
+fun ClampFixed(v: I64, lo: I64, hi: I64) -> I64 {
+	if v < lo {
+		lo
+	} else if v > hi {
+		hi
+	} else {
+		v
+	}
+}
+
+/// Deterministic 2-player 3D arena actor host implementing `netcode.GameStateHost`.
+pub struct SandboxRollbackHost {
+	pub simTick: I64
+	pub posX0: I64
+	pub posZ0: I64
+	pub velX0: I64
+	pub velZ0: I64
+	pub score0: I64
+	pub posX1: I64
+	pub posZ1: I64
+	pub velX1: I64
+	pub velZ1: I64
+	pub score1: I64
+}
+
+def SandboxRollbackHost {
+	pub fun New() -> SandboxRollbackHost {
+		SandboxRollbackHost{
+			simTick: 0
+			posX0: -2 * NET_FIXED_SCALE
+			posZ0: -2 * NET_FIXED_SCALE
+			velX0: 0
+			velZ0: 0
+			score0: 0
+			posX1: 2 * NET_FIXED_SCALE
+			posZ1: 2 * NET_FIXED_SCALE
+			velX1: 0
+			velZ1: 0
+			score1: 0
+		}
+	}
+
+	pub fun StateChecksum64(self) -> U64 {
+		netcode.Fnv1a64(self.SaveState())
+	}
+}
+
+fun DecodeAxis(b: U8) -> I64 {
+	if b == 1u8 {
+		-1
+	} else if b == 2u8 {
+		1
+	} else {
+		0
+	}
+}
+
+def SandboxRollbackHost: netcode.GameStateHost {
+	pub fun SaveState(self) -> List[U8] {
+		var out: List[U8] = List[U8].WithCapacity(NET_STATE_BYTES)
+		PushI64Be(var out, self.simTick)
+		PushI64Be(var out, self.posX0)
+		PushI64Be(var out, self.posZ0)
+		PushI64Be(var out, self.velX0)
+		PushI64Be(var out, self.velZ0)
+		PushI64Be(var out, self.score0)
+		PushI64Be(var out, self.posX1)
+		PushI64Be(var out, self.posZ1)
+		PushI64Be(var out, self.velX1)
+		PushI64Be(var out, self.velZ1)
+		PushI64Be(var out, self.score1)
+		out
+	}
+
+	pub fun LoadState(var self, data: List[U8]) -> Bool {
+		if data.Len() != NET_STATE_BYTES {
+			return false
+		}
+		self.simTick = ReadI64Be(data, 0)
+		self.posX0 = ReadI64Be(data, 8)
+		self.posZ0 = ReadI64Be(data, 16)
+		self.velX0 = ReadI64Be(data, 24)
+		self.velZ0 = ReadI64Be(data, 32)
+		self.score0 = ReadI64Be(data, 40)
+		self.posX1 = ReadI64Be(data, 48)
+		self.posZ1 = ReadI64Be(data, 56)
+		self.velX1 = ReadI64Be(data, 64)
+		self.velZ1 = ReadI64Be(data, 72)
+		self.score1 = ReadI64Be(data, 80)
+		true
+	}
+
+	pub fun AdvanceFrame(var self, frame: I64, inputs: List[List[U8]]) {
+		var ax0: I64 = 0
+		var az0: I64 = 0
+		var dash0 = false
+		if inputs.Len() > 0 && inputs[0].Len() >= 3 {
+			ax0 = DecodeAxis(inputs[0][0])
+			az0 = DecodeAxis(inputs[0][1])
+			dash0 = inputs[0][2] != 0u8
+		}
+		var ax1: I64 = 0
+		var az1: I64 = 0
+		var dash1 = false
+		if inputs.Len() > 1 && inputs[1].Len() >= 3 {
+			ax1 = DecodeAxis(inputs[1][0])
+			az1 = DecodeAxis(inputs[1][1])
+			dash1 = inputs[1][2] != 0u8
+		}
+
+		let step0 = if dash0 {
+			NET_ACCEL + NET_DASH_BOOST
+		} else {
+			NET_ACCEL
+		}
+		let step1 = if dash1 {
+			NET_ACCEL + NET_DASH_BOOST
+		} else {
+			NET_ACCEL
+		}
+
+		self.velX0 = ClampFixed(self.velX0 * 7 / 8 + ax0 * step0, -NET_MAX_VEL, NET_MAX_VEL)
+		self.velZ0 = ClampFixed(self.velZ0 * 7 / 8 + az0 * step0, -NET_MAX_VEL, NET_MAX_VEL)
+		self.velX1 = ClampFixed(self.velX1 * 7 / 8 + ax1 * step1, -NET_MAX_VEL, NET_MAX_VEL)
+		self.velZ1 = ClampFixed(self.velZ1 * 7 / 8 + az1 * step1, -NET_MAX_VEL, NET_MAX_VEL)
+
+		self.posX0 = ClampFixed(self.posX0 + self.velX0 / 16, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+		self.posZ0 = ClampFixed(self.posZ0 + self.velZ0 / 16, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+		self.posX1 = ClampFixed(self.posX1 + self.velX1 / 16, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+		self.posZ1 = ClampFixed(self.posZ1 + self.velZ1 / 16, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+
+		// Deterministic peer bump repulsion when within 0.75m
+		let dx = self.posX1 - self.posX0
+		let dz = self.posZ1 - self.posZ0
+		let absDx = if dx < 0 { -dx } else { dx }
+		let absDz = if dz < 0 { -dz } else { dz }
+		if absDx < 768 && absDz < 768 {
+			if dx >= 0 {
+				self.posX0 = ClampFixed(self.posX0 - 64, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+				self.posX1 = ClampFixed(self.posX1 + 64, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+			} else {
+				self.posX0 = ClampFixed(self.posX0 + 64, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+				self.posX1 = ClampFixed(self.posX1 - 64, -NET_ARENA_LIMIT, NET_ARENA_LIMIT)
+			}
+			self.score0 += 1
+			self.score1 += 1
+		}
+		self.simTick = frame + 1
+	}
+}
+
+struct WireEnvelope {
+	deliverAt: I64
+	raw: List[U8]
+}
+
+/// Summary of a completed lossy GGPO rollback peer sync run.
+pub struct NetSyncResult {
+	pub framesSimulated: I64
+	pub confirmedFrame: I64
+	pub totalRollbacks: I64
+	pub framesResimulated: I64
+	pub packetsDropped: I64
+	pub packetsDelivered: I64
+	pub desyncDetected: Bool
+	pub peer0Checksum: U64
+	pub peer1Checksum: U64
+}
+
+/// Deterministic input generator changing direction frequently so packet delay/loss triggers real rollbacks.
+pub fun DeterministicPeerInput(playerId: I64, frame: I64) -> List[U8] {
+	let phase = if playerId == 0 {
+		frame / 7 % 4
+	} else {
+		(frame + 3) / 9 % 4
+	}
+	let bx: U8 = match phase {
+		0 => 2u8
+		1 => 0u8
+		2 => 1u8
+		_ => 2u8
+	}
+	let bz: U8 = match phase {
+		0 => 0u8
+		1 => 2u8
+		2 => 0u8
+		_ => 1u8
+	}
+	let dash: U8 = if (frame + playerId * 5) % 19 == 0 {
+		1u8
+	} else {
+		0u8
+	}
+	[bx, bz, dash]
+}
+
+/// Steppable two-peer GGPO rollback harness with simulated latency and deterministic packet drops.
+pub struct PeerSyncPair {
+	pub peer0: netcode.RollbackSession
+	pub peer1: netcode.RollbackSession
+	pub host0: SandboxRollbackHost
+	pub host1: SandboxRollbackHost
+	pub dropEveryN: I64
+	pub latencyFrames: I64
+	pub packetsDropped: I64
+	pub packetsDelivered: I64
+	pub framesStepped: I64
+	limits: netcode.NetcodeLimits
+	wire0To1: List[WireEnvelope]
+	wire1To0: List[WireEnvelope]
+}
+
+def PeerSyncPair {
+	/// Initializes a 2-peer GGPO rollback pair with `dropEveryN` packet loss and `latencyFrames` delay.
+	pub fun New(dropEveryN: I64, latencyFrames: I64) -> PeerSyncPair ! SandboxError {
+		let limits = netcode.NetcodeLimits.Default()
+		let defInp: List[U8] = [0u8, 0u8, 0u8]
+		let cfg0 = netcode.RollbackConfig{
+			playerCount: 2
+			localPlayerId: 0
+			inputDelay: 1
+			redundantFrames: 12
+			defaultInput: defInp
+			limits: limits
+		}
+		let cfg1 = netcode.RollbackConfig{
+			playerCount: 2
+			localPlayerId: 1
+			inputDelay: 1
+			redundantFrames: 12
+			defaultInput: defInp
+			limits: limits
+		}
+		let p0 = match netcode.RollbackSession.New(cfg0) {
+			.Ok(s) => s
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+		let p1 = match netcode.RollbackSession.New(cfg1) {
+			.Ok(s) => s
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+		.Ok(PeerSyncPair{
+			peer0: p0
+			peer1: p1
+			host0: SandboxRollbackHost.New()
+			host1: SandboxRollbackHost.New()
+			dropEveryN: dropEveryN
+			latencyFrames: latencyFrames
+			packetsDropped: 0
+			packetsDelivered: 0
+			framesStepped: 0
+			limits: limits
+			wire0To1: []
+			wire1To0: []
+		})
+	}
+
+	/// Steps both peers by one deterministic frame with `"NCD1"` wire encoding, simulated
+	/// loss/delay, remote packet ingestion, and GGPO rollback + desync verification.
+	pub fun StepFrame(var self, frame: I64, allowLoss: Bool) -> Unit ! SandboxError {
+		let in0 = DeterministicPeerInput(0, frame)
+		let in1 = DeterministicPeerInput(1, frame)
+
+		let pkt0 = match self.peer0.SubmitLocalInput(in0) {
+			.Ok(p) => p
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+		let pkt1 = match self.peer1.SubmitLocalInput(in1) {
+			.Ok(p) => p
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+
+		let raw0 = match netcode.EncodeInputPacket(pkt0, self.limits) {
+			.Ok(b) => b
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+		let raw1 = match netcode.EncodeInputPacket(pkt1, self.limits) {
+			.Ok(b) => b
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+
+		let drop0 = allowLoss && self.dropEveryN > 0 && frame % self.dropEveryN == 1
+		let drop1 = allowLoss && self.dropEveryN > 0 && frame % self.dropEveryN == 2
+		if drop0 {
+			self.packetsDropped += 1
+		} else {
+			self.wire0To1.Push(WireEnvelope{ deliverAt: frame + self.latencyFrames; raw: raw0 })
+		}
+		if drop1 {
+			self.packetsDropped += 1
+		} else {
+			self.wire1To0.Push(WireEnvelope{ deliverAt: frame + self.latencyFrames; raw: raw1 })
+		}
+
+		// Deliver all due packets on peer1 <- peer0
+		let rem0To1: List[WireEnvelope] = []
+		var i: I64 = 0
+		for i < self.wire0To1.Len() {
+			let env = self.wire0To1[i]
+			if env.deliverAt <= frame {
+				let dec = match netcode.DecodeInputPacket(env.raw, self.limits) {
+					.Ok(p) => p
+					.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+				}
+				match self.peer1.ReceiveRemotePacket(dec) {
+					.Ok(_) => {
+						self.packetsDelivered += 1
+					}
+					.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+				}
+			} else {
+				rem0To1.Push(env)
+			}
+			i += 1
+		}
+		self.wire0To1 = rem0To1
+
+		// Deliver all due packets on peer0 <- peer1
+		let rem1To0: List[WireEnvelope] = []
+		var j: I64 = 0
+		for j < self.wire1To0.Len() {
+			let env = self.wire1To0[j]
+			if env.deliverAt <= frame {
+				let dec = match netcode.DecodeInputPacket(env.raw, self.limits) {
+					.Ok(p) => p
+					.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+				}
+				match self.peer0.ReceiveRemotePacket(dec) {
+					.Ok(_) => {
+						self.packetsDelivered += 1
+					}
+					.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+				}
+			} else {
+				rem1To0.Push(env)
+			}
+			j += 1
+		}
+		self.wire1To0 = rem1To0
+
+		_ = match self.peer0.Tick(var self.host0) {
+			.Ok(rb) => rb
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+		_ = match self.peer1.Tick(var self.host1) {
+			.Ok(rb) => rb
+			.Err(e) => return .Err(SandboxError.New(.NetcodeFailure, e.ToString()))
+		}
+		self.framesStepped += 1
+		.Ok(.())
+	}
+
+	/// Verifies both peers agree on their latest confirmed frame checksum with zero desync.
+	pub fun CheckConfirmedSync(self) -> Bool {
+		let s0 = self.peer0.Stats()
+		let s1 = self.peer1.Stats()
+		if s0.desyncDetected || s1.desyncDetected {
+			return false
+		}
+		let cf = if s0.confirmedFrame < s1.confirmedFrame {
+			s0.confirmedFrame
+		} else {
+			s1.confirmedFrame
+		}
+		if cf < 0 {
+			return true
+		}
+		match self.peer0.LocalChecksum(cf) {
+			.Some(h0) => {
+				match self.peer1.LocalChecksum(cf) {
+					.Some(h1) => h0 == h1
+					.None => false
+				}
+			}
+			.None => false
+		}
+	}
+
+	/// Returns summary metrics and final confirmed frame checksums for both peers.
+	pub fun ResultSummary(self) -> NetSyncResult {
+		let s0 = self.peer0.Stats()
+		let s1 = self.peer1.Stats()
+		let cf = if s0.confirmedFrame < s1.confirmedFrame {
+			s0.confirmedFrame
+		} else {
+			s1.confirmedFrame
+		}
+		let h0 = match self.peer0.LocalChecksum(cf) {
+			.Some(h) => h
+			.None => self.host0.StateChecksum64()
+		}
+		let h1 = match self.peer1.LocalChecksum(cf) {
+			.Some(h) => h
+			.None => self.host1.StateChecksum64()
+		}
+		NetSyncResult{
+			framesSimulated: self.framesStepped
+			confirmedFrame: cf
+			totalRollbacks: s0.totalRollbacks + s1.totalRollbacks
+			framesResimulated: s0.framesResimulated + s1.framesResimulated
+			packetsDropped: self.packetsDropped
+			packetsDelivered: self.packetsDelivered
+			desyncDetected: s0.desyncDetected || s1.desyncDetected || h0 != h1
+			peer0Checksum: h0
+			peer1Checksum: h1
+		}
+	}
+}
+
+/// Runs a complete lossy 2-peer GGPO rollback sync session and verifies zero desync.
+pub fun RunLossyRollbackSync(totalFrames: I64, dropEveryN: I64, latencyFrames: I64) -> NetSyncResult ! SandboxError {
+	var pair = try PeerSyncPair.New(dropEveryN, latencyFrames)
+	var f: I64 = 0
+	for f < totalFrames {
+		try pair.StepFrame(f, true)
+		f += 1
+	}
+	// Clean tail frames to flush any delayed packets and confirm all frames.
+	let tail = latencyFrames + 4
+	var t: I64 = 0
+	for t < tail {
+		try pair.StepFrame(f, false)
+		f += 1
+		t += 1
+	}
+	.Ok(pair.ResultSummary())
+}

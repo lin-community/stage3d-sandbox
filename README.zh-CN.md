@@ -2,13 +2,16 @@
 
 [English](README.md) | 简体中文
 
-基于 [Lin](https://github.com/linlang-dev/lin)（`>=0.22.0`）构建的 Wave 3 独立 3D 光影、glTF 骨骼动画、程序化地形与刚体物理沙盒展示仓库。
+基于 [Lin](https://github.com/linlang-dev/lin)（`>=0.22.0`）构建的独立 3D 光影、glTF 骨骼动画、程序化地形、刚体物理、`navmesh` 群体寻路避障与 `netcode` GGPO 回滚同步沙盒展示仓库。
 
 > 独立 Showcase 仓库，**不**注册至 `linlang-dev/packages`。
 
 ## 架构概览
 
-- **纯核心层（`src/core`）**：100% 纯 Lin（零 `std.ffi`、`core.ffi`、`@Extern`、`@Link`、`unsafe` 与外部进程调用），串联 10 个包：`vecmath`、`gltf`、`render3d`、`physics3d`、`noise`、`image`、`draw2d`、`gui`、`font` 与 `input`。
+- **纯核心层（`src/core`）**：100% 纯 Lin（零 `std.ffi`、`core.ffi`、`@Extern`、`@Link`、`unsafe` 与外部进程调用），串联 12 个包：`vecmath`、`gltf`、`render3d`、`physics3d`、`noise`、`image`、`draw2d`、`gui`、`font`、`input`、`navmesh` 与 `netcode`。
+  - **地形导航网格与 ORCA 群体避障（`src/core/nav_crowd.lin`）**：从程序化地形高度场烘焙凸多边形 `NavMesh`（挖空刚体堆叠塔占位区域），通过 A*/SSFA 漏斗拉直算法规划绕障巡逻路径，并由 `CrowdSim.StepOnMesh` 驱动 4 个 ORCA 群体智能体协同避障。
+  - **GGPO 回滚帧同步（`src/core/net_sync.lin`）**：以定点数（`1/1024 m`）竞技场仿真实现 `netcode.GameStateHost`，经 `"NCD1"` 冗余输入编码/解码与模拟丢包延迟回滚重演，校验全帧确认校验和零失步（zero desync）。
+- **60 秒无头 3D 压测套件（`src/soak_nav_net_test.lin`）**：在固定 `60Hz` 步长下运行 `3,600` 帧（`60.0s` 仿真时长），同步驱动 `physics3d` 刚体 CCD、`navmesh` 群体巡逻重规划、`netcode` 丢包回滚同步与周期性 `SoftRenderer3d` 黄金帧哈希校验，并通过双协程并发验证 `--race` 零竞态与跨工作线程逐位一致。
 - **表面桥接层（`src/surface_bridge.lin`）**：极薄适配器，将 `List[U32]` `RGBA8888` 缓冲桥接至 `draw2d.SurfaceRgba.FromRaw`。
 - **离线内置资产（`assets/` 与 `src/assets/`）**：
   - `mech_rig.glb`（57.1 KB，504 三角形，内置 64×64 `Lin Cyan Editorial` 配色 PNG 纹理，3 骨 `GltfSkin` 与 2.0 秒循环 `GltfAnimation`）。

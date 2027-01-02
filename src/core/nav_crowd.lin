@@ -1,0 +1,285 @@
+//! Pure-Lin `navmesh` terrain heightfield baking, A*/SSFA string-pulling pathfinder,
+//! and ORCA crowd steering subsystem integrated into `Stage3dSandbox`.
+
+import core.math
+import navmesh
+import vecmath
+
+const NAV_GRID_CELLS: I64 = 16
+const NAV_SPAN: F64 = 16.0
+const NAV_CELL_SIZE: F64 = 1.0
+const NAV_ORIGIN_XZ: F64 = -8.0
+const NAV_ARRIVAL_DIST: F64 = 0.45
+const NAV_FNV_OFFSET: U64 = 14695981039346656037u64
+const NAV_FNV_PRIME: U64 = 1099511628211u64
+
+/// Deterministic terrain navigation mesh + multi-agent ORCA patrol crowd.
+pub struct SandboxNavCrowd {
+	pub mesh: navmesh.NavMesh
+	pub crowd: navmesh.CrowdSim
+	pub agentIds: List[I64]
+	pub patrolStarts: List[vecmath.Vec3]
+	pub patrolGoals: List[vecmath.Vec3]
+	pub goingToGoal: List[Bool]
+	pub polyCount: I64
+	pub replanCount: I64
+	pub stepCount: U64
+	extents: vecmath.Vec3
+	filter: navmesh.QueryFilter
+}
+
+fun MixU64(h: U64, v: U64) -> U64 {
+	var out = h
+	var shift: I64 = 0
+	for shift < 64 {
+		let b = (v >> (shift as U64)) & 0xFFu64
+		out = (out ^ b) * NAV_FNV_PRIME
+		shift += 8
+	}
+	out
+}
+
+fun IsFiniteF64(x: F64) -> Bool {
+	x == x && math.Abs(x) < 1e12
+}
+
+def SandboxNavCrowd {
+	/// Bakes a convex polygon `NavMesh` from `terrain` (carving a 2×2m obstacle around the
+	/// rigid-body tower footprint) and spawns 4 cross-patrolling ORCA crowd agents.
+	pub fun BuildFromTerrain(terrain: TerrainData) -> SandboxNavCrowd ! SandboxError {
+		let stride = NAV_GRID_CELLS + 1
+		let cornerCount = stride * stride
+		let cornerHeights: List[F64] = List[F64].WithCapacity(cornerCount)
+		var cz: I64 = 0
+		for cz < stride {
+			let wz = NAV_ORIGIN_XZ + cz as F64 * NAV_CELL_SIZE
+			var cx: I64 = 0
+			for cx < stride {
+				let wx = NAV_ORIGIN_XZ + cx as F64 * NAV_CELL_SIZE
+				let hy = SampleTerrainHeight(terrain.heights.AsSlice(), terrain.gridSize, terrain.span, wx, wz)
+				cornerHeights.Push(hy)
+				cx += 1
+			}
+			cz += 1
+		}
+
+		let cellCount = NAV_GRID_CELLS * NAV_GRID_CELLS
+		let walkable: List[Bool] = List[Bool].WithCapacity(cellCount)
+		var gz: I64 = 0
+		for gz < NAV_GRID_CELLS {
+			let wz = NAV_ORIGIN_XZ + (gz as F64 + 0.5) * NAV_CELL_SIZE
+			var gx: I64 = 0
+			for gx < NAV_GRID_CELLS {
+				let wx = NAV_ORIGIN_XZ + (gx as F64 + 0.5) * NAV_CELL_SIZE
+				// Carve out the rigid-body tower footprint around (1.15, -0.10) so A*/SSFA routes around it.
+				let inTower = wx >= 0.4 && wx <= 2.1 && wz >= -1.0 && wz <= 0.8
+				walkable.Push(!inTower)
+				gx += 1
+			}
+			gz += 1
+		}
+
+		let cfg = navmesh.HeightfieldConfig{
+			width: NAV_GRID_CELLS
+			depth: NAV_GRID_CELLS
+			cellSize: NAV_CELL_SIZE
+			origin: vecmath.Vec3.New(NAV_ORIGIN_XZ, 0.0, NAV_ORIGIN_XZ)
+			maxStepHeight: 1.5
+			maxSlopeAngleRad: 0.95
+			flags: navmesh.NAV_FLAG_WALKABLE
+			costScale: 1.0
+		}
+		let limits = navmesh.NavLimits.Default()
+		let mesh = match navmesh.BuildFromHeightfield(cfg, cornerHeights, walkable, limits) {
+			.Ok(m) => m
+			.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+		}
+		match mesh.Validate() {
+			.Ok(_) => {}
+			.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+		}
+
+		var crowd = match navmesh.CrowdSim.New(limits) {
+			.Ok(c) => c
+			.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+		}
+
+		let starts: List[vecmath.Vec3] = [
+			vecmath.Vec3.New(-3.2, 0.0, -3.2),
+			vecmath.Vec3.New(3.2, 0.0, -3.2),
+			vecmath.Vec3.New(3.2, 0.0, 3.2),
+			vecmath.Vec3.New(-3.2, 0.0, 3.2),
+		]
+		let goals: List[vecmath.Vec3] = [
+			vecmath.Vec3.New(3.2, 0.0, 3.2),
+			vecmath.Vec3.New(-3.2, 0.0, 3.2),
+			vecmath.Vec3.New(-3.2, 0.0, -3.2),
+			vecmath.Vec3.New(3.2, 0.0, -3.2),
+		]
+		let extents = vecmath.Vec3.New(2.0, 4.0, 2.0)
+		let filter = navmesh.QueryFilter.Default()
+
+		let ids: List[I64] = List[I64].WithCapacity(starts.Len())
+		let going: List[Bool] = List[Bool].WithCapacity(starts.Len())
+		var i: I64 = 0
+		for i < starts.Len() {
+			let sp = starts[i]
+			let gp = goals[i]
+			let sy = SampleTerrainHeight(terrain.heights.AsSlice(), terrain.gridSize, terrain.span, sp.x, sp.z)
+			let spawnPos = vecmath.Vec3.New(sp.x, sy, sp.z)
+			let agentCfg = navmesh.CrowdAgentConfig{
+				pos: spawnPos
+				vel: vecmath.Vec3.Zero()
+				prefVel: vecmath.Vec3.Zero()
+				radius: 0.42
+				maxSpeed: 2.4
+				neighborDist: 6.0
+				timeHorizon: 2.0
+				arrivalRadius: 0.25
+			}
+			let id = match crowd.AddAgent(agentCfg) {
+				.Ok(aid) => aid
+				.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+			}
+			let pathRes = match navmesh.FindPath(mesh, spawnPos, gp, extents, filter) {
+				.Ok(pr) => pr
+				.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+			}
+			if !pathRes.found || pathRes.waypoints.Len() < 2 {
+				return .Err(SandboxError.New(.NavFailure, "initial patrol path not found for agent " + i.ToString()))
+			}
+			match crowd.SetAgentPath(id, pathRes.waypoints) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+			}
+			ids.Push(id)
+			going.Push(true)
+			i += 1
+		}
+
+		.Ok(SandboxNavCrowd{
+			mesh: mesh
+			crowd: crowd
+			agentIds: ids
+			patrolStarts: starts
+			patrolGoals: goals
+			goingToGoal: going
+			polyCount: mesh.PolyCount()
+			replanCount: 0
+			stepCount: 0u64
+			extents: extents
+			filter: filter
+		})
+	}
+
+	/// Advances ORCA crowd avoidance and mesh projection by `dtSec`, replanning A*/SSFA
+	/// patrol routes whenever an agent reaches its active patrol endpoint.
+	pub fun Step(var self, dtSec: F64) -> Unit ! SandboxError {
+		match self.crowd.StepOnMesh(self.mesh, self.extents, self.filter, dtSec) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+		}
+		self.stepCount += 1u64
+
+		var i: I64 = 0
+		for i < self.agentIds.Len() {
+			let id = self.agentIds[i]
+			match self.crowd.Agent(id) {
+				.Some(agent) => {
+					let activeGoal = if self.goingToGoal[i] {
+						self.patrolGoals[i]
+					} else {
+						self.patrolStarts[i]
+					}
+					let dx = activeGoal.x - agent.pos.x
+					let dz = activeGoal.z - agent.pos.z
+					let distSq = dx * dx + dz * dz
+					if distSq <= NAV_ARRIVAL_DIST * NAV_ARRIVAL_DIST || !agent.hasTarget {
+						let nextGoing = !self.goingToGoal[i]
+						self.goingToGoal.Set(i, nextGoing)
+						let nextTarget = if nextGoing {
+							self.patrolGoals[i]
+						} else {
+							self.patrolStarts[i]
+						}
+						let pr = match navmesh.FindPath(self.mesh, agent.pos, nextTarget, self.extents, self.filter) {
+							.Ok(r) => r
+							.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+						}
+						if pr.found && pr.waypoints.Len() >= 2 {
+							match self.crowd.SetAgentPath(id, pr.waypoints) {
+								.Ok(_) => {
+									self.replanCount += 1
+								}
+								.Err(e) => return .Err(SandboxError.New(.NavFailure, e.ToString()))
+							}
+						}
+					}
+				}
+				.None => {}
+			}
+			i += 1
+		}
+		.Ok(.())
+	}
+
+	/// Runs an A* + SSFA path query directly on the baked terrain `NavMesh`.
+	pub fun PlanPath(self, start: vecmath.Vec3, goal: vecmath.Vec3) -> navmesh.PathResult ! SandboxError {
+		match navmesh.FindPath(self.mesh, start, goal, self.extents, self.filter) {
+			.Ok(pr) => .Ok(pr)
+			.Err(e) => .Err(SandboxError.New(.NavFailure, e.ToString()))
+		}
+	}
+
+	/// Returns the number of active crowd agents.
+	pub fun AgentCount(self) -> I64 {
+		self.crowd.AgentCount()
+	}
+
+	/// Verifies all crowd agents hold finite coordinates within the navigable arena bounds.
+	pub fun AllAgentsFiniteAndInBounds(self) -> Bool {
+		let bound = NAV_SPAN * 0.5 + 1.0
+		var i: I64 = 0
+		for i < self.agentIds.Len() {
+			match self.crowd.Agent(self.agentIds[i]) {
+				.Some(a) => {
+					if !IsFiniteF64(a.pos.x) || !IsFiniteF64(a.pos.y) || !IsFiniteF64(a.pos.z) {
+						return false
+					}
+					if !IsFiniteF64(a.vel.x) || !IsFiniteF64(a.vel.z) {
+						return false
+					}
+					if math.Abs(a.pos.x) > bound || math.Abs(a.pos.z) > bound || math.Abs(a.pos.y) > 10.0 {
+						return false
+					}
+				}
+				.None => return false
+			}
+			i += 1
+		}
+		true
+	}
+
+	/// Computes a deterministic 64-bit FNV-1a hash over mesh topology and all agent transforms.
+	pub fun CrowdHash64(self) -> U64 {
+		var h = NAV_FNV_OFFSET
+		h = MixU64(h, self.polyCount as U64)
+		h = MixU64(h, self.stepCount)
+		h = MixU64(h, self.replanCount as U64)
+		var i: I64 = 0
+		for i < self.agentIds.Len() {
+			match self.crowd.Agent(self.agentIds[i]) {
+				.Some(a) => {
+					h = MixU64(h, a.pos.x.ToBits())
+					h = MixU64(h, a.pos.y.ToBits())
+					h = MixU64(h, a.pos.z.ToBits())
+					h = MixU64(h, a.vel.x.ToBits())
+					h = MixU64(h, a.vel.z.ToBits())
+				}
+				.None => {}
+			}
+			i += 1
+		}
+		h
+	}
+}

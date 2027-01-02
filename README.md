@@ -2,13 +2,16 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Wave 3 standalone 3D lighting, glTF skeletal animation, procedural terrain, and rigid-body physics sandbox built in [Lin](https://github.com/linlang-dev/lin) (`>=0.22.0`).
+Standalone 3D lighting, glTF skeletal animation, procedural terrain, rigid-body physics, `navmesh` crowd steering, and `netcode` GGPO rollback sandbox built in [Lin](https://github.com/linlang-dev/lin) (`>=0.22.0`).
 
 > Standalone showcase repository — **not** registered in `linlang-dev/packages`.
 
 ## Architecture
 
-- **Pure Core (`src/core`)**: 100% pure Lin (zero `std.ffi`, `core.ffi`, `@Extern`, `@Link`, `unsafe`, or OS process calls) uniting 10 packages: `vecmath`, `gltf`, `render3d`, `physics3d`, `noise`, `image`, `draw2d`, `gui`, `font`, and `input`.
+- **Pure Core (`src/core`)**: 100% pure Lin (zero `std.ffi`, `core.ffi`, `@Extern`, `@Link`, `unsafe`, or OS process calls) uniting 12 packages: `vecmath`, `gltf`, `render3d`, `physics3d`, `noise`, `image`, `draw2d`, `gui`, `font`, `input`, `navmesh`, and `netcode`.
+  - **Terrain NavMesh & ORCA Crowd (`src/core/nav_crowd.lin`)**: Bakes a convex polygon `NavMesh` from the procedural terrain heightfield (carving the rigid-body tower footprint), plans obstacle-avoiding A*/SSFA string-pulled patrol paths, and steers 4 ORCA agents via `CrowdSim.StepOnMesh`.
+  - **GGPO Rollback Netcode (`src/core/net_sync.lin`)**: Implements `netcode.GameStateHost` with integer fixed-point arena motion (`1/1024 m` units), `"NCD1"` redundant input wire encoding/decoding, simulated packet loss & latency rollback re-simulation, and confirmed frame checksum desync verification.
+- **Headless 60-Second 3D Soak Suite (`src/soak_nav_net_test.lin`)**: Exercises `3,600` fixed `60Hz` ticks (`60.0s` simulated time) combining `physics3d` CCD, `navmesh` crowd replanning, `netcode` lossy GGPO rollbacks, and periodic `SoftRenderer3d` golden-frame hash checkpoints across two concurrent workers (`--race`).
 - **Surface Bridge (`src/surface_bridge.lin`)**: Minimal adapter bridging `List[U32]` RGBA8888 buffers to `draw2d.SurfaceRgba.FromRaw`.
 - **Offline Assets (`assets/` & `src/assets/`)**:
   - `mech_rig.glb` (57.1 KB, 504 triangles, embedded 64×64 PNG texture in `Lin Cyan Editorial` palette, 3-bone `GltfSkin`, 2.0s looping `GltfAnimation`).
